@@ -64,6 +64,13 @@ assert(queued[2].params[2] == toId and queued[2].options.expectedAffectedRows ==
 )
 
 const tutorial = await readFile(path.join(root, 'examples/building-a-plugin.md'), 'utf8')
+if (!tutorial.includes('plugins/TownHall/server/actions/ExampleAction.lua')
+  || !tutorial.includes('Keep one registration for the action ID')) {
+  throw new Error('Plugin tutorial must update the generated self-registering action without adding a duplicate registration')
+}
+if (/replace the generated example registration in `plugins\/TownHall\/server\/main\.lua`/i.test(tutorial)) {
+  throw new Error('Plugin tutorial still points to the old inline action registration')
+}
 const actionExample = extractFirstLuaBlock(tutorial, '## 3. Add an action', 'examples/building-a-plugin.md')
 runLuaCheck(
   'Player-based action example',
