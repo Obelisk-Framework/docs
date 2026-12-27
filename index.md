@@ -17,9 +17,21 @@ features:
   - title: Dual-dialect ORM
     details: An Eloquent-inspired ORM (models, query builder, migrations) that generates correct SQL for both MySQL/MariaDB and PostgreSQL, switchable via a single convar.
   - title: Modules & Plugins
-    details: A clear split between core-owned modules and third-party plugins, both scaffolded by the CLI and registered automatically so they load as part of core.
+    details: First-party modules and project plugins load inside core through explicit manifest tiers; migration registries are generated separately.
+    link: /architecture/
+    linkText: Explore architecture
   - title: CLI generators
     details: 'obelisk make:module, make:plugin, make:model, make:migration, make:action, make:policy, and more — scaffolding that matches the framework''s own conventions.'
   - title: Docker-ready
     details: A separate infrastructure repository provides Docker Compose for FXServer plus MariaDB or PostgreSQL, with scripts for managing the FXServer build.
+  - title: API Reference
+    details: Browse the documented service and event contracts by API area.
+    link: /reference/
+    linkText: Open API reference
+  - title: Cookbook
+    details: Follow practical examples for common framework and plugin tasks.
+    link: /cookbook/
+    linkText: Browse recipes
 ---
+
+> **Development snapshot:** Parts of this handbook describe a framework worktree that is ahead of the framework repository's current public `main`. Check the [source snapshot and validation notes](/reference/) before relying on newer API examples.

@@ -1,431 +1,127 @@
 # Building a Plugin
 
-This is a full, end-to-end walkthrough: scaffold a plugin, add a model, a migration, an action, and a policy, then load it on a running server and confirm it starts. It builds on the CLI commands documented in the [CLI Reference](/cli/index) and the concepts covered in [ORM](/concepts/orm) and [Services](/concepts/services) — read those first if any of the vocabulary here (`Schema.create`, `ActionService.register`, `PolicyService`) is unfamiliar.
+This walkthrough uses the current plugin scaffold to add an action and a policy. It focuses on the runtime contracts and the wiring the scaffold leaves to you. See the [CLI reference](/cli/index) for the complete generated file list.
 
-The example plugin is `TownHall` — a minimal town-hall building players can be assigned as mayor of. It's deliberately small; for two more fleshed-out, production-style plugins, see [Existing Plugins](/reference/existing-plugins) once you're done here.
+Run the commands from the framework repository root (`core/` in the standard infrastructure checkout). If you installed the CLI globally with `npm link`, use `obelisk`; otherwise use `node cli/index.js`.
 
-All commands below are run from inside `core/` (see [Installation](/guide/installation) for why — the CLI resolves generated paths relative to `process.cwd()`), using `obelisk` after `npm link`. If you haven't linked the CLI, substitute `node cli/index.js` for `obelisk` in every command.
-
-## 1. Scaffold the plugin
+## 1. Generate the plugin scaffold
 
 ```bash
-obelisk make:plugin TownHall
+npm run cli -- make:plugin TownHall
 ```
 
-If you don't pass a name on the command line, the CLI prompts for one:
+Keep `Database Tables` and `Actions` selected. The generated layout includes:
 
-```
-Plugin name:
-```
-
-It then always asks two more questions:
-
-```
-Plugin description: (TownHall plugin for Obelisk)
-Author name: (Your Name)
-```
-
-Press enter to accept the defaults, or type your own. Finally, a checkbox list of features:
-
-```
-Select features to include:
- ◉ Database Tables
- ◉ Actions
- ◯ Interactions
- ◯ Keybinds
- ◯ Commands
- ◉ Vue UI Page
- ◯ API Endpoints
-```
-
-`Database Tables`, `Actions`, and `Vue UI Page` are checked by default. For this tutorial, keep `Database Tables` and `Actions` checked, and uncheck `Vue UI Page` (space to toggle) — we won't be touching the UI layer here.
-
-That generates:
-
-```
+```text
 plugins/TownHall/
 ├── README.md
-├── shared/
-│   └── config.lua
-├── server/
-│   ├── main.lua
-│   ├── migrations/
-│   │   └── <timestamp>_create_townhall_table.lua
-│   └── actions/
-│       └── ExampleAction.lua
-└── client/
-    └── main.lua
+├── shared/config.lua
+└── server/
+    ├── main.lua
+    ├── migrations.json
+    ├── migrations/<timestamp>_create_townhall_data_table.lua
+    └── actions/ExampleAction.lua
 ```
 
-`server/main.lua` is the file worth looking at now, since we'll come back to it in Step 6 — it's what prints to the server console when the plugin loads:
+The generated migration creates a `townhall_data` table with an ID, JSON `data`, and timestamps. The plugin action file returns a handler, but `server/main.lua` does not require or register that file. The inline example action in `server/main.lua` is registered. Both generated action examples use a numeric `source`; update them to the runtime `Player` argument before using them. The migration is listed in `server/migrations.json` for bootstrap to run.
 
-```lua
---- TownHall Plugin - Server Main
-print('[TownHall] Loading...')
+The generator also offers `Interactions`, `Keybinds`, and `API Endpoints`, but currently creates no files for those choices. The Vue choice creates a package and component, but no `routes.js`, and plugin service `initialize()` functions are not called by a lifecycle manager. Treat the generated code as a scaffold to review and wire.
 
--- Initialize plugin
-Citizen.CreateThread(function()
-    -- Run migrations
-    -- Add migration runner here
+## 2. Add a model (optional)
 
-    print('[TownHall] Loaded successfully!')
-end)
-
--- Register actions
-ActionService.register('townhall_example', function(source, data)
-    print('[TownHall] Action triggered')
-end)
-```
-
-The generated migration (`server/migrations/<timestamp>_create_townhall_table.lua`) creates a generic `townhall_data` table with a `player_identifier` and a JSON `data` blob — a reasonable default for "some plugin needs to store per-player state," but not what we want for TownHall's own domain data. We'll leave that generated migration alone and write a purpose-built one in Step 3.
-
-## 2. Add a model
+To use the generated `townhall_data` table through the ORM, create a model for that table:
 
 ```bash
-obelisk make:model TownHall
+npm run cli -- make:model TownHall
 ```
 
-Since `TownHall` was passed on the command line, the CLI skips straight to:
-
-```
-Table name (plural): (townhalls)
-```
-
-Type `town_halls` to match the migration we're about to write (the default `townhalls` has no underscore — override it).
-
-```
-Where should the model be created?
-❯ Core
-  Module
-  Plugin
-```
-
-Choose `Plugin`, which prompts:
-
-```
-Select plugin:
-❯ TownHall
-```
-
-This writes `plugins/TownHall/server/models/TownHall.lua`:
+Enter `townhall_data` for the table name and choose `Plugin` → `TownHall`. In the generated `plugins/TownHall/server/models/TownHall.lua`, keep the table name and configure the JSON column:
 
 ```lua
---- TownHall Model
-TownHall = {}
-setmetatable(TownHall, { __index = BaseModel })
-
--- Table configuration
-TownHall.table = 'town_halls'
-TownHall.primaryKey = 'id'
-TownHall.timestamps = true
-TownHall.fillable = {'name', 'description'}
-TownHall.hidden = {}
-TownHall.casts = {}
-
---- Create a new TownHall instance
---- @param attributes table
---- @return TownHall
-function TownHall.new(attributes)
-    local instance = BaseModel.new(attributes)
-    setmetatable(instance, { __index = TownHall })
-
-    -- Copy class properties
-    instance.table = TownHall.table
-    instance.primaryKey = TownHall.primaryKey
-    instance.timestamps = TownHall.timestamps
-    instance.fillable = TownHall.fillable
-    instance.hidden = TownHall.hidden
-    instance.casts = TownHall.casts
-
-    return instance
-end
-
---- Custom methods
-function TownHall:customMethod()
-    -- Add custom logic here
-end
-
-return TownHall
+TownHall.table = 'townhall_data'
+TownHall.fillable = { 'data' }
+TownHall.casts = { data = 'json' }
 ```
 
-The generator's `fillable` default (`{'name', 'description'}`) doesn't match our actual columns yet — edit it once the migration below is in place:
+The scaffold includes starter `name` and `description` fields; replace those with the fields in the generated migration. The migration is already registered in `server/migrations.json`; do not add a second create-table migration for the same table.
+
+## 3. Add an action
+
+Action handlers receive `function(player, data)`. `player` is the framework `Player` wrapper; use `player:getSource()` only when a FiveM native needs the numeric source. Replace the generated example registration in `plugins/TownHall/server/main.lua` with an action that uses the current contract:
 
 ```lua
-TownHall.fillable = {'name', 'mayor'}
-```
-
-This is the same `BaseModel:extend`-style pattern documented in [ORM: Models](/concepts/orm#models), just written out explicitly rather than via `extend()` — both produce a model with the same `find`/`save`/`create` helpers.
-
-## 3. Write a migration
-
-```bash
-obelisk make:migration create_town_halls_table
-```
-
-```
-Where should the migration be created?
-❯ Core
-  Module
-  Plugin
-```
-
-Choose `Plugin`, then `TownHall` from the plugin list. Because the migration name matches the `create_<table>_table` pattern, the CLI infers the table name (`town_halls`) and generates a ready-made `Schema.create` migration rather than a generic `Schema.table` stub, writing it to `plugins/TownHall/server/migrations/<yyyy>_<mm>_<dd>_<HHMMSS>_create_town_halls_table.lua` (and appending `create_town_halls_table` to `plugins/TownHall/server/migrations.json`):
-
-```lua
---- Migration: Create town_halls table
-return {
-    up = function()
-        Schema.create('town_halls', function(table)
-            table:id()
-            -- Add your columns here (columns are NOT NULL by default;
-            -- chain :nullable() to make one optional)
-            table:string('name', 255)
-            table:timestamps()
-        end)
-
-        print('[Migration] Created town_halls table')
-    end,
-
-    down = function()
-        Schema.drop('town_halls')
-        print('[Migration] Dropped town_halls table')
-    end
-}
-```
-
-Fill in the real columns for TownHall — a `name` and a `mayor`, using the `Schema`/`Blueprint` API from [ORM: Schema & Migrations](/concepts/orm#schema-migrations):
-
-```lua
---- Migration: Create town_halls table
-return {
-    up = function()
-        Schema.create('town_halls', function(table)
-            table:id()
-            table:string('name', 255)
-            table:string('mayor', 255):nullable()
-            table:timestamps()
-        end)
-
-        print('[Migration] Created town_halls table')
-    end,
-
-    down = function()
-        Schema.drop('town_halls')
-        print('[Migration] Dropped town_halls table')
-    end
-}
-```
-
-This matches `TownHall.fillable = {'name', 'mayor'}` from Step 2.
-
-## 4. Add an action
-
-```bash
-obelisk make:action AssignMayor
-```
-
-```
-Action ID (snake_case): (assign_mayor)
-Where should the action be created?
-❯ Core
-  Module
-  Plugin
-```
-
-Choose `Plugin` → `TownHall`. This writes `plugins/TownHall/server/actions/AssignMayor.lua`, a `return function(source, data) ... end` handler with player-existence checks and `NotificationService` calls already stubbed in:
-
-```lua
---- AssignMayor Action
---- Action ID: assign_mayor
---- Triggered by: keybinds, interactions, or manual calls
-
-return function(source, data)
-    print('[AssignMayor] Triggered by player ' .. source)
-
-    -- Validate player exists
-    if not source or source == 0 then
-        print('[AssignMayor] Invalid player source')
+ActionService.register('townhall:announce', function(player, data)
+    if type(data) ~= 'table' or type(data.mayorName) ~= 'string' or data.mayorName == '' then
+        NotificationService.error(player, 'Town Hall', 'A mayor name is required.')
         return
     end
-
-    -- Get player data
-    local playerPed = GetPlayerPed(source)
-    if not DoesEntityExist(playerPed) then
-        print('[AssignMayor] Player entity does not exist')
-        return
-    end
-
-    -- Your action logic here
-    local canPerformAction = true
-
-    if not canPerformAction then
-        NotificationService.error(source, 'AssignMayor', 'Cannot perform this action')
-        return
-    end
-
-    -- Execute action
-    -- Add your logic here
-
-    -- Send success notification
-    NotificationService.success(source, 'AssignMayor', 'Action completed successfully')
-end
+    local mayorName = data.mayorName
+    NotificationService.success(player, 'Town Hall', mayorName .. ' has been appointed.')
+end, { label = 'Announce mayor' })
 ```
 
-The CLI also prints a reminder that you still need to wire it into `ActionService`, with a `require(...)` call built from the absolute path it just wrote the file to (based on `process.cwd()`), something like:
+The action can then be invoked by another server service with `ActionService.execute(player, 'townhall:announce', { mayorName = 'Alex' })`. Actions can also be called by keybinds or interactions. Callers should validate IDs and other data they supply.
 
-```
-Remember to register this action in your initialization code:
-ActionService.register('assign_mayor', require('/absolute/path/to/plugins/TownHall/server/actions/AssignMayor.lua'))
-```
+## 4. Register and attach a policy
 
-Fill in the actual logic — updating the `TownHall` row's `mayor` column — and register it, consistent with the `ActionService.register(actionId, handler, options)` signature from [Services: ActionService](/concepts/services#actionservice):
+The plugin manifest includes a tier for `plugins/*/server/policies/**/*.lua`, so a policy file in this directory is loaded. A validator receives the `Player`, resource metadata, and attachment config:
 
 ```lua
-return function(source, data)
-    if not source or source == 0 then return end
-
-    local townHall = TownHall:findSync(data.townHallId)
-    if not townHall then
-        NotificationService.error(source, 'AssignMayor', 'Town hall not found')
-        return
-    end
-
-    townHall.mayor = data.mayorName
-    townHall:saveSync()
-
-    NotificationService.success(source, 'AssignMayor', data.mayorName .. ' is now mayor!')
-end
-```
-
-Wire it up in `plugins/TownHall/server/main.lua`, using the `require(...)` form the CLI itself printed above (an absolute path built from `process.cwd()`, not a dotted module path):
-
-```lua
--- plugins/TownHall/server/main.lua
-ActionService.register('assign_mayor', require('/absolute/path/to/plugins/TownHall/server/actions/AssignMayor.lua'))
-```
-
-## 5. Add a policy
-
-```bash
-obelisk make:policy IsMayorOrAdmin
-```
-
-```
-Policy ID (camelCase): (isMayorOrAdmin)
-Policy description: (Checks if ismayororadmin requirement is met)
-Where should the policy be created?
-❯ Core
-  Module
-  Plugin
-```
-
-Choose `Plugin` → `TownHall`. This writes `plugins/TownHall/server/policies/IsMayorOrAdminPolicy.lua`, which defines a validator and self-registers with `PolicyService`:
-
-```lua
---- IsMayorOrAdmin Policy
---- Checks if ismayororadmin requirement is met
---- Policy ID: isMayorOrAdmin
-
---- Policy validator function
---- @param source number Player server ID
---- @param resource table Resource being accessed {type, id}
---- @param config table Configuration from pivot data
---- @return boolean allowed
---- @return string reason Optional denial reason
-local function isMayorOrAdminValidator(source, resource, config)
-    local playerPed = GetPlayerPed(source)
-
-    if not DoesEntityExist(playerPed) then
-        return false, 'Player not found'
-    end
-
-    -- Add your validation logic here
-
-    return true
-end
-
--- Register the policy
-PolicyService.register('isMayorOrAdmin', isMayorOrAdminValidator, {
-    description = 'Checks if ismayororadmin requirement is met'
-})
-
-print('[Policy] Registered isMayorOrAdmin policy')
-```
-
-Fill in a real check — a minimal authorization rule gating the `assign_mayor` action to admins only, using the `PolicyService.register(policyId, validator, options)` signature from [Services: PolicyService](/concepts/services#policyservice):
-
-```lua
-local function isMayorOrAdminValidator(source, resource, config)
-    local playerPed = GetPlayerPed(source)
-    if not DoesEntityExist(playerPed) then
-        return false, 'Player not found'
-    end
-
+-- plugins/TownHall/server/policies/AdminOnlyPolicy.lua
+PolicyService.register('townhall:admin-only', function(player, resource, config)
+    local source = player:getSource()
     if not IsPlayerAceAllowed(source, 'command.admin') then
-        return false, 'Only admins can assign a mayor'
+        return false, 'Only admins can announce a mayor'
     end
-
     return true
-end
-
-PolicyService.register('isMayorOrAdmin', isMayorOrAdminValidator, {
-    description = 'Restricts an action to admins only'
-})
+end, { description = 'Restricts the mayor announcement to admins' })
 ```
 
-The CLI also prints a usage example after generating the file:
-
-```
-Usage example:
-PolicyService.attach('interaction', interactionId, 'isMayorOrAdmin', {
-    -- config options here
-})
-```
-
-Since we're gating an action (not an interaction), attach it to the action instead. Add this call in `plugins/TownHall/server/main.lua`, alongside the `ActionService.register` call from Step 4:
+Attach it to the action with:
 
 ```lua
--- plugins/TownHall/server/main.lua
-PolicyService.attach('action', 'assign_mayor', 'isMayorOrAdmin', {})
+PolicyService.attach('action', 'townhall:announce', 'townhall:admin-only', {})
 ```
 
-Now `ActionService.execute` will call `PolicyService.check` before running `assign_mayor`'s handler, and deny (with an `error`-type notification) any player who isn't an admin — see [Services: ActionService](/concepts/services#actionservice) for exactly how that enforcement chain works.
+`PolicyService.attach` writes to the database. Put the attachment in a server-console-only command in `plugins/TownHall/server/main.lua` so it runs after migrations:
 
-## 6. Load it
+```lua
+RegisterCommand('townhall:attach_admin_policy', function(source)
+    if source ~= 0 then
+        print('[TownHall] Run townhall:attach_admin_policy from the server console.')
+        return
+    end
 
-The infrastructure repository's `server.cfg.example` already loads `core` and `oblsk_connector` (see [Installation](/guide/installation) for the full server layout):
-
+    if PolicyService.attach('action', 'townhall:announce', 'townhall:admin-only', {}) then
+        print('[TownHall] Admin policy attached to townhall:announce')
+    end
+end, false)
 ```
-ensure oblsk_connector
-ensure core
+
+After the framework prints `OBELISK FRAMEWORK - READY`, run this exact command in the FXServer console:
+
+```text
+townhall:attach_admin_policy
 ```
 
-`TownHall` loads as part of `core`'s own resource (its scripts are picked up by `core/fxmanifest.lua`'s `plugins/*/...` globs), so there's no separate `ensure TownHall` line to add.
+Putting the attachment call at file-load time can race database migrations. `ActionService.execute` checks attached policies before the action handler and denies the action if a policy rejects, errors, or is unavailable.
 
-Restart the server:
+## 5. Register the plugin and start it
+
+From the framework repository root, regenerate the module and plugin registries:
+
+```bash
+npm run cli -- registry:generate
+```
+
+Restart FXServer from the infrastructure repository:
 
 ```bash
 docker compose --profile mariadb restart fxserver
 ```
 
-Watch the server console. You should see the same `Loading...` / `Loaded successfully!` print pattern that every CLI-generated `server/main.lua` produces — this is the same shape used by the real `oblsk_character-selection` plugin's `server/main.lua`:
-
-```
-[Oblsk_character-selection] Loading...
-[Oblsk_character-selection] Loaded successfully!
-```
-
-For `TownHall`, that's:
-
-```
-[TownHall] Loading...
-[TownHall] Loaded successfully!
-```
-
-If you see both lines with no errors in between, the plugin loaded successfully and `assign_mayor` and `isMayorOrAdmin` are registered and ready.
-
-`core/server/bootstrap.lua`'s migration runner also covers every plugin and module listed in `plugins/registry.json`/`modules/registry.json` (which `make:plugin`/`make:module` keep up to date automatically). The `create_town_halls_table` migration written in Step 3 runs the same way core's own migrations do, no manual step needed.
+Use `--profile postgres` when the server uses PostgreSQL. The plugin code loads as part of the `core` resource; do not add `ensure TownHall`. Bootstrap runs core migrations, then registered module migrations, then registered plugin migrations. On the first boot that applies this table migration, look for `[Obelisk] Migration completed (TownHall): ...` and, after startup succeeds, `OBELISK FRAMEWORK - READY`. Subsequent restarts skip the recorded migration, so its completion line may not appear again.
 
 ## What's next
 
-`TownHall` is intentionally minimal — enough to show the full scaffold-to-running-plugin loop, but not a realistic plugin on its own. For two real, more fully built-out examples that use interactions, keybinds, and a Vue UI page together, see [Existing Plugins](/reference/existing-plugins).
+Read [Modules & Plugins](/concepts/modules-and-plugins) for manifest tiers and migration registries, and [Services](/concepts/services) for the action, policy, interaction, and Player APIs.

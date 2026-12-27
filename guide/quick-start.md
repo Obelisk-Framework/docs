@@ -1,6 +1,6 @@
 # Quick Start
 
-This walks through the shortest path from a framework clone to a generated, loadable module. If you are running the Docker stack, the framework repository is the `core/` directory inside your infrastructure checkout.
+This walks through the shortest path from a framework clone to a module scaffold and migration run. If you are running the Docker stack, the framework repository is the `core/` directory inside your infrastructure checkout.
 
 ## 1. Install dependencies
 
@@ -64,9 +64,11 @@ modules/MyFeature/
     └── services/MyFeatureService.lua
 ```
 
+This command creates starter files, not a finished module integration. The generated `server/actions/Example.lua` returns a handler but is not registered by the scaffold. The generated service files define `initialize()` methods, but the framework does not call module service initializers automatically. Edit the files and add any registration or startup wiring your feature needs. The `Interactions`, `Keybinds`, `Policies`, and `Vue Component` checkboxes currently do not generate files.
+
 ## 4. Load the module
 
-`MyFeature` loads as part of the `core` resource (its scripts are picked up by `fxmanifest.lua`'s `modules/*/...` globs). There is nothing to `ensure` separately, but `core/server/bootstrap.lua` only runs a module's migrations if its name appears in `modules/registry.json`. Run the registry generator from the framework repository on the host; the Docker container mounts `core/` read-only.
+`MyFeature` loads as part of the `core` resource. Its generated model, service, and action paths match manifest tiers, but the action handler still needs explicit registration. There is nothing to `ensure` separately. `core/server/bootstrap.lua` runs migrations listed in the module's `server/migrations.json` when the module name is in `modules/registry.json`. Run the registry generator from the framework repository on the host; the Docker container mounts `core/` read-only.
 
 Run inside the framework repository (`infrastructure/core` in Docker setups):
 
@@ -81,6 +83,17 @@ docker compose --profile mariadb restart fxserver
 ```
 
 Use `--profile postgres` instead when running PostgreSQL.
+
+## 5. Verify the module
+
+Confirm the registry generator included the module:
+
+```bash
+# Run from the framework repository root (the infrastructure checkout's core/ directory).
+rg -n 'MyFeature' modules/registry.json
+```
+
+Then check the FXServer log after restarting. On the first boot against a database that has not recorded this migration, expect a line beginning `[Obelisk] Migration completed (MyFeature):` and, after successful startup, `OBELISK FRAMEWORK - READY`. Later restarts skip an already recorded migration, so the completion line may be absent. If the READY banner is missing, inspect the preceding database and migration errors.
 
 ## Next steps
 

@@ -47,14 +47,14 @@ Two `items` rows only merge (`amount` incremented) when `Item.isStackableWith` r
 
 ## Use pipeline
 
-`base_items.actions` is a JSON array of `{ action_id: <integer>, data: {...} }`, where `action_id` references `actions.id` (the same table `ActionService.register` upserts into for every action in the framework, not a second registry). `ItemService.use(source, item)` loads the `BaseItem`, checks `is_useable`, and runs each entry through the existing `ActionService.execute`, resolving the integer back to the registered string via `ActionService.resolveDbId` first. Each entry's `data` is merged with `item`/`baseItem` before the call, so an action handler always has both in hand.
+`base_items.actions` is a JSON array of `{ action_id: <integer>, data: {...} }`, where `action_id` references `actions.id` (the same table `ActionService.register` upserts into for every action in the framework, not a second registry). `ItemService.use(player, item)` loads the `BaseItem`, checks `is_useable`, and runs each entry through the existing `ActionService.execute(player, ...)`, resolving the integer back to the registered string via `ActionService.resolveDbId` first. Each entry's `data` is merged with `item`/`baseItem` before the call, so an action handler receives the `Player` and has both item records in its data.
 
 Because this is just `ActionService.execute` in a loop, every existing action mechanism applies for free: the `action:before:<id>`/`action:after:<id>` hooks, and any `PolicyService` policy attached to that action id. The same `action_id` can appear more than once with different `data` (e.g. two `item:notify` entries with different text), since `ActionService.execute` already supports being called twice.
 
 Two built-in actions, registered at module load (`server/actions/ItemActions.lua`):
 
 - **`item:consume_step`**: calls `ItemService.consumeStep(item, baseItem)`, which subtracts `baseItem.step` from `item.data[baseItem.step_key]` (clamped to `>= 0`) and saves. Doesn't remove or destroy the item once depleted to `0`, that's left for a future action (e.g. `item:destroy_if_empty`).
-- **`item:notify`**: calls `NotificationService.notify(source, { type = data.kind, title = data.title, description = data.text })`.
+- **`item:notify`**: calls `NotificationService.notify(player, { type = data.kind, title = data.title, description = data.text })`.
 
 ```json
 [

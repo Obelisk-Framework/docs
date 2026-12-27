@@ -30,19 +30,19 @@ Sync. Returns a `table` with `driver`, `user`, `password`, `host`, `port`, `data
 Sync. Returns `table` (the raw result rows).
 
 **`Database.queryAsync(query, params, callback)`**
-Async. Calls `callback(result)`. `params` defaults to `{}`.
+Async. Calls `callback(result, nil)` on success or `callback(nil, error)` on failure. `params` defaults to `{}`.
 
 **`Database.insert(query, params)`**
-Sync. Returns `number` (the inserted row's id, or `0` if the connector didn't report one).
+Sync. Returns `insertId, affectedRows`. The ID may be a number, string, or `nil` for a confirmed insert without a generated key; missing/invalid result metadata throws.
 
 **`Database.insertAsync(query, params, callback)`**
-Async. Calls `callback(insertId)`.
+Async. Calls `callback(insertId, nil, affectedRows)` on success or `callback(nil, error)` on failure.
 
 **`Database.update(query, params)`**
-Sync. Returns `number` (affected row count, or `0`).
+Sync. Returns a verified numeric affected-row count; missing or invalid result metadata throws.
 
 **`Database.updateAsync(query, params, callback)`**
-Async. Calls `callback(affectedRows)`.
+Async. Calls `callback(affectedRows, nil)` on success or `callback(nil, error)` on failure.
 
 **`Database.delete(query, params)`**
 Sync alias for `Database.update`.
@@ -65,23 +65,30 @@ Sync. Returns `table`. The dispatcher every other query method routes through: c
 ### Transactions
 
 **`Database.newTransaction()`**
-Sync. Returns a `table` with an empty `queries` list and a chainable `tx:add(query, params)` method that appends `{query, params}` and returns `tx`.
+Sync. Returns a `table` with an empty `queries` list and a chainable `tx:add(query, params, options)` method. `options.expectedAffectedRows` can require an exact count for a guarded statement.
 
 **`Database.transaction(callback)`**
-Sync. Returns `boolean` (success). Builds a transaction, runs `callback(tx)` inside a `pcall`, and commits `tx.queries` via `Database.commitTransaction` only if the callback didn't error. An empty `tx.queries` (nothing added) returns `true` trivially without touching the database. A callback error aborts without committing, returning `false`.
+Sync. Returns `success, outcome`. The callback queues statements on `tx`; it cannot inspect statement results. If the callback errors, no statements are dispatched and the result is `false, 'not_started'`. An empty transaction returns `true, 'committed'`. Otherwise, `oblsk_connector` must provide its native atomic `transactionSync` export. Other connectors return `false, 'unsupported'`; there is no pooled-query fallback.
 
 ```lua
-local ok = Database.transaction(function(tx)
-    tx:add('UPDATE accounts SET balance = balance - ? WHERE id = ?', {100, 1})
-    tx:add('UPDATE accounts SET balance = balance + ? WHERE id = ?', {100, 2})
+-- Example assumes an illustrative accounts(id, balance) table.
+local ok, outcome = Database.transaction(function(tx)
+    tx:add('UPDATE accounts SET balance = balance - ? WHERE id = ? AND balance >= ?', {100, 1, 100}, {
+        expectedAffectedRows = 1
+    })
+    tx:add('UPDATE accounts SET balance = balance + ? WHERE id = ?', {100, 2}, {
+        expectedAffectedRows = 1
+    })
 end)
 ```
 
+The second return value is `committed`, `rolled_back`, `not_started`, or `unsupported`. A connector exception or an indeterminate response throws an explicit outcome-unknown error; do not retry automatically because the database may have committed.
+
 **`Database.commitTransaction(queries)`**
-Sync. Returns `boolean`. Prefers the connector's native atomic `transactionSync` export (`oxmysql`, `ghmattimysql`, `oblsk_connector`). Falls back to `Database.commitTransactionFallback` if no native API exists, or if the native call itself errors.
+Sync. Sends the queued statements to `oblsk_connector:transactionSync` and returns `success, outcome`. It returns `false, 'unsupported'` for other connectors or if the export is unavailable. If the native call throws or returns no definitive outcome, it throws an outcome-unknown error without replaying any statement.
 
 **`Database.commitTransactionFallback(queries)`**
-Sync. Returns `boolean`. Manually issues `START TRANSACTION`, each statement in order, `ROLLBACK` on the first failure, or `COMMIT` once every statement succeeds. Not guaranteed atomic on a pooling connector; prints a one-time warning per connector the first time this path runs.
+Compatibility stub only. Always returns `false, 'unsupported'`; it does not issue statements. A transaction cannot safely be emulated by sending `START TRANSACTION`, writes, and `COMMIT` through separate pooled queries.
 
 ### Utilities
 

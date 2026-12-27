@@ -1,24 +1,25 @@
 # Introduction
 
-Obelisk is a framework for building [FiveM](https://fivem.net) (GTA V multiplayer) roleplay servers. The framework core is written in Lua, ships a Vue 3-based NUI for in-game UI, and persists data through a Node.js companion connector backed by either MySQL/MariaDB or PostgreSQL.
+Obelisk is a framework for building [FiveM](https://fivem.net) roleplay servers. Its core resource is written in Lua, includes one Vue 3 NUI application, and persists data through a companion connector backed by MySQL/MariaDB or PostgreSQL.
 
 ## Why Obelisk
 
-FXServer's Lua sandbox has no real database driver, so Obelisk pairs its Lua ORM with a small Node.js HTTP sidecar (`oblsk_connector`) that actually talks to the database. The ORM itself supports both MySQL and PostgreSQL dialects behind one API — see [ORM](/concepts/orm) for how dialect selection works.
+FXServer's Lua runtime has no database driver, so Obelisk pairs its Lua ORM with `oblsk_connector`, a separate FiveM resource with a Node.js sidecar. The ORM supports MySQL and PostgreSQL through one API; see [ORM](/concepts/orm) for dialect and connector requirements.
 
-On top of that, the framework ships a CLI for scaffolding new code — models, migrations, actions, policies, and more — so new modules and plugins follow consistent conventions instead of being hand-rolled each time. See the [CLI Command Reference](/cli/index) for the full list of generators.
+The framework also includes a CLI for scaffolding modules, plugins, models, migrations, actions, and policies. Some generated files are starting points that need manual registration or runtime wiring; the [CLI reference](/cli/index) documents those limits alongside each command.
 
-## The pieces
+## Runtime layout
 
-Obelisk is split across several resources and directories, each with a distinct role:
+The framework repository is mounted as the `core` FiveM resource. Core services, the Vue NUI, first-party modules, and project plugins all load inside that resource. Modules and plugins do not get a separate resource or their own `fxmanifest.lua`; the root manifest lists the source tiers that load. `oblsk_connector` is a separate resource because it runs the database sidecar.
 
-- **`framework`** — the main repository, mounted as the `core` FiveM resource. It contains the ORM, core services (hooks, actions, interactions, policies, notifications, progress, keybinds), Vue NUI, and CLI.
-- **`infrastructure`** — the Docker Compose stack, FXServer setup scripts, and server configuration template used to run the framework.
-- **`oblsk_connector`** — a companion FiveM resource paired with a Node.js HTTP sidecar. It's the piece that actually issues queries against MySQL/MariaDB or PostgreSQL, since FXServer's Lua runtime can't load a native DB driver directly.
-- **`modules/`** — first-party framework modules maintained alongside core; `oblsk_items` and `oblsk_vehicles` are names reserved for planned modules here (see [Existing Plugins](/reference/existing-plugins) for what's actually implemented today).
-- **`plugins/`** — third-party or project-specific plugins that build on the framework, such as `oblsk_inventory` and `oblsk_character-selection`.
-- **`web/`** — the Vue 3 + Vite NUI application in the framework repository. It's built and its output is served in-game as the player-facing UI.
+- **`core/`** — the framework resource, including the ORM, core services, `web/` NUI source, CLI, modules, and plugins.
+- **`modules/`** — first-party modules maintained with the framework. Implemented modules include accounts, characters, doors, items, jobs, organizations, preferences, vehicles, and voice.
+- **`plugins/`** — framework-bundled and project-specific extensions, such as inventory, banking, character selection, and hunting.
+- **`oblsk_connector/`** — the companion resource and Node.js process that issues database queries.
+- **`infrastructure/`** — a separate repository containing Docker Compose, FXServer setup scripts, and server configuration.
+
+The names above describe source directories and resource responsibilities. At runtime, the modules and plugins are bundled into `core`; only `core` and `oblsk_connector` are separate FiveM resources in the standard setup.
 
 ## Next steps
 
-Continue to [Installation](/guide/installation) to set up a framework development environment or run an actual FiveM server.
+Continue to [Installation](/guide/installation) to set up framework development or run an FXServer instance.

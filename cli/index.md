@@ -52,7 +52,7 @@ as a checkbox list — `Database Model` (checked), `Database Migration` (checked
 
 **What it generates**, under `modules/<ModuleName>/` (the name with only its first letter capitalized, e.g. `myModule` → `MyModule`):
 
-- No `fxmanifest.lua` of its own: the module's scripts load as part of `core`'s own resource, via the `modules/*/...` globs in the root `fxmanifest.lua`. Run `obelisk registry:generate` afterward so it's added to `modules/registry.json` (used by `core/server/bootstrap.lua` to run its migrations alongside core's).
+- No `fxmanifest.lua` of its own: module files load inside the `core` resource only when their paths match a tier in the root `fxmanifest.lua`. Run `obelisk registry:generate` afterward so the module is added to `modules/registry.json`, which bootstrap reads to run its migrations.
 - `README.md`
 - `server/`, `client/`, `shared/` directories (always created)
 - if `Database Model` selected: `server/models/<ModuleName>.lua`
@@ -86,6 +86,8 @@ modules/Garage/
 └── shared/
 ```
 
+The prompt also offers `Interactions`, `Keybinds`, `Policies`, and `Vue Component`, but this generator currently creates no files for those selections. The generated `server/actions/Example.lua` only returns a handler; nothing in the scaffold registers it. Generated server/client service files define `initialize()` functions, but module service initializers are not called automatically. The generated action uses a raw numeric `source`, while runtime action handlers receive a `Player`; adapt it before registration. A generated migration also creates or updates `server/migrations.json`.
+
 ## `make:plugin`
 
 **Usage:** `obelisk make:plugin [name]`
@@ -116,11 +118,11 @@ checkbox — `Database Tables` (checked), `Actions` (checked), `Interactions`, `
 
 **What it generates**, under `plugins/<PluginName>/`:
 
-- No `fxmanifest.lua` of its own: the plugin's scripts load as part of `core`'s own resource, via the `plugins/*/...` globs in the root `fxmanifest.lua`. Run `obelisk registry:generate` afterward so it's added to `plugins/registry.json` (used by `core/server/bootstrap.lua` to run its migrations alongside core's).
+- No `fxmanifest.lua` of its own: plugin files load inside the `core` resource only when their paths match a tier in the root `fxmanifest.lua`. Run `obelisk registry:generate` afterward so the plugin is added to `plugins/registry.json`, which bootstrap reads to run its migrations.
 - `shared/config.lua`
 - `README.md`
 - `server/main.lua` and `client/main.lua` (always created)
-- if `Database Tables` selected: `server/migrations/<timestamp>_create_<pluginname>_table.lua` (creates a `<pluginname>_data` table)
+- if `Database Tables` selected: `server/migrations/<timestamp>_create_<pluginname>_data_table.lua` (creates a `<pluginname>_data` table)
 - if `Actions` selected: `server/actions/ExampleAction.lua`
 - if `Commands` selected: `server/commands/ExampleCommand.lua`
 - if `Vue UI Page` selected: `web/package.json` (Vite + Vue 3 + Tailwind) and `web/src/components/<PluginName>.vue`
@@ -139,7 +141,7 @@ plugins/Garage/
 ├── server/
 │   ├── main.lua
 │   ├── migrations/
-│   │   └── 1723190400000_create_garage_table.lua
+│   │   └── 1723190400000_create_garage_data_table.lua
 │   └── actions/
 │       └── ExampleAction.lua
 ├── client/
@@ -150,6 +152,8 @@ plugins/Garage/
         └── components/
             └── Garage.vue
 ```
+
+The `Interactions`, `Keybinds`, and `API Endpoints` choices currently create no files. The generated `web/` directory has a package and component but no `routes.js`, so it is not added to the core Vue router until you create that route export and include/build the component in the core NUI setup. `server/actions/ExampleAction.lua` returns a raw-source handler and is not registered by `main.lua`; the inline action in `server/main.lua` is registered, but its generated numeric-source parameter must be changed to `player` to match `ActionService`. Generated service `initialize()` methods are not called by a plugin lifecycle manager. Plugin seeder files are loaded by the manifest but are not run automatically; bootstrap currently runs only the core `DefaultActionsSeeder`.
 
 ## `make:model`
 
@@ -267,6 +271,8 @@ obelisk make:seeder Garages
 modules/Garage/server/seeders/GaragesSeeder.lua
 ```
 
+Seeder files are scaffolds only. Module seeders are outside the module manifest tiers, and bootstrap currently runs only `core/server/database/seeders/DefaultActionsSeeder.lua`; plugin seeders have a manifest tier but are not automatically executed. Add explicit seeder wiring after migrations if you need one to run.
+
 ## `make:action`
 
 **Usage:** `obelisk make:action [name]`
@@ -296,7 +302,17 @@ list — `Core`, `Module`, `Plugin`.
 - `Module` → `modules/<module>/server/actions/<Name>.lua`
 - `Plugin` → `plugins/<plugin>/server/actions/<Name>.lua`
 
-The generated file is a `return function(source, data) ... end` handler with player-existence checks and `NotificationService` calls already stubbed in, and the command prints a reminder to register it with `ActionService.register('<actionId>', require('<path>'))`.
+The current template is a `return function(source, data) ... end` handler with player-existence checks and `NotificationService` calls, and the command prints a reminder to register it with `ActionService.register('<actionId>', require('<path>'))`. Runtime action handlers receive a `Player`, not a numeric source, so adapt the template before registration. For a handler that uses FiveM natives, get the source explicitly:
+
+```lua
+return function(player, data)
+    local source = player:getSource()
+    local playerPed = GetPlayerPed(source)
+    NotificationService.success(player, 'OpenDoor', 'Action completed')
+end
+```
+
+The returned file is not registered merely because it exists under `server/actions/`; add registration in a module or plugin server script that loads it. The `Core` output path, `core/server/actions/<Name>.lua`, also has no current server manifest tier, so add a matching tier or move the file to a loaded path before relying on it. Module and plugin `server/actions/` paths do have manifest tiers.
 
 **Example:**
 
@@ -344,7 +360,7 @@ list — **`Module`, `Plugin` only** (no `Core` option, unlike the other generat
 - `Module` → `modules/<module>/server/interactions/<Name>Interaction.lua`
 - `Plugin` → `plugins/<plugin>/server/interactions/<Name>Interaction.lua`
 
-The file registers one or more interaction points via `InteractionService.register(...)` inside a `Citizen.CreateThread`, with placeholder `x/y/z` coordinates you're expected to fill in — the command prints a reminder to update the coordinates and to make sure the target action exists.
+The file registers one or more interaction points via `InteractionService.register(...)` inside a `Citizen.CreateThread`, with placeholder `x/y/z` coordinates you're expected to fill in. Current root manifest tiers do not include `modules/*/server/interactions/**/*.lua` or `plugins/*/server/interactions/**/*.lua`, so the generated file is not loaded automatically. Move its registration code into a module/plugin top-level server script or add a matching manifest tier before relying on it. Dynamic interactions do not have a persisted ID for interaction-policy attachments; attach policy to their action.
 
 **Example:**
 
@@ -394,7 +410,7 @@ list — `Core`, `Module`, `Plugin`.
 - `Module` → `modules/<module>/server/policies/<Name>Policy.lua`
 - `Plugin` → `plugins/<plugin>/server/policies/<Name>Policy.lua`
 
-The generated file defines a validator function and calls `PolicyService.register('<policyId>', validator, { description = '...' })`; the command prints a usage example showing `PolicyService.attach('interaction', interactionId, '<policyId>', { ... })`.
+The generated file defines a validator and calls `PolicyService.register('<policyId>', validator, { description = '...' })`; the validator template takes a numeric `source`, while runtime validators receive `player, resource, config`. Use `player:getSource()` only for natives that need the numeric ID. Core and plugin policy directories have manifest tiers, but there is no `modules/*/server/policies/**/*.lua` tier, so a generated module policy file is not loaded automatically. `PolicyService.attach` writes to the database: call it after the policy is registered and migrations have created the pivot tables. The command's printed usage example shows an attachment call, but the generator does not create that wiring.
 
 **Example:**
 

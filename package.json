@@ -6,7 +6,12 @@
   "scripts": {
     "dev": "vitepress dev .",
     "build": "vitepress build .",
-    "preview": "vitepress preview ."
+    "preview": "vitepress preview .",
+    "check": "npm run check:docs && npm run check:examples",
+    "check:docs": "node scripts/check-docs.mjs",
+    "check:examples": "node scripts/check-examples.mjs",
+    "check:framework": "node scripts/check-framework-contracts.mjs",
+    "api:check": "node scripts/generate-api.mjs --check"
   },
   "devDependencies": {
     "vitepress": "^1.5.0"
