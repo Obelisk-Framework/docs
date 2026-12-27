@@ -211,6 +211,23 @@ end)
 
 Other `Schema` statics: `Schema.drop(tableName)`, `Schema.hasTable(tableName)`, `Schema.table(tableName, callback)` (add columns/indexes to an existing table), `Schema.hasColumn(tableName, columnName)`, `Schema.dropColumn(tableName, columnName)`, `Schema.renameColumn(tableName, from, to)`.
 
+## Transactions
+
+`Database.transaction(callback)` queues raw SQL statements and submits them as one native transaction. The callback receives `tx`; each `tx:add(query, params, options)` appends a statement. It cannot branch on per-statement results. `options.expectedAffectedRows` can make the connector roll the transaction back unless a statement changes the exact expected number of rows. This example assumes an illustrative `accounts(id, balance)` table.
+
+```lua
+local ok, outcome = Database.transaction(function(tx)
+    tx:add('UPDATE accounts SET balance = balance - ? WHERE id = ? AND balance >= ?', {100, fromId, 100}, {
+        expectedAffectedRows = 1,
+    })
+    tx:add('UPDATE accounts SET balance = balance + ? WHERE id = ?', {100, toId}, {
+        expectedAffectedRows = 1,
+    })
+end)
+```
+
+Transactions currently require the `oblsk_connector` resource and its `transactionSync` export. `oxmysql`, `ghmattimysql`, and `mysql-async` can serve ordinary MySQL queries, but `Database.transaction` returns `false, 'unsupported'` with those connectors; there is no non-atomic fallback. A callback error returns `false, 'not_started'`; a confirmed database rollback returns `false, 'rolled_back'`; success returns `true, 'committed'`. If the connector cannot say whether a transaction committed, the call throws an outcome-unknown error. Do not retry that call automatically.
+
 Migrations live under a module or plugin's `server/migrations/` directory — this is the exact path the CLI's `make:module` generator writes to when the "Database Migration" feature is selected (see [Quick Start](/guide/quick-start)).
 
 ## Dialects

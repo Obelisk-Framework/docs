@@ -22,11 +22,11 @@ The real implementation, `core/client/Services/WebView.lua`. Every method except
 A thin per-player proxy, `core/server/Services/WebView.lua`. There's no server-side NUI to touch directly, "opening it from the server" means telling a specific player's client to act locally:
 
 ```lua
-WebView.openPage(source, 'shop')
-WebView.focus(source)
+WebView.openPage(player, 'shop')
+WebView.focus(player)
 ```
 
-Every client-side method above except `emit`/`emitServer` gets this `WebView.<name>(target, ...)` server form, relaying to `target`'s client via `Obelisk.emitClient`. `WebView.emitClient(target, eventName, data)` is the one server-only method, pushing an arbitrary NUI message straight into one player's webview (the server-side name for what the client receives as `WebView.emit`).
+Every client-side method above except `emit`/`emitServer` gets this `WebView.<name>(player, ...)` server form, relaying to that player's client via `Obelisk.emitClient`. Server methods take the `Player` wrapper, not a raw source number. `WebView.emitClient(player, eventName, ...)` is the server-side form for sending an arbitrary NUI message to one player's webview (the client receives it as `WebView.emit`).
 
 Both sides share one list of method names, `WebViewRelayMethods` in `core/shared/WebViewRelay.lua`, so the server's sender and the client's receiver can't drift out of sync with each other.
 

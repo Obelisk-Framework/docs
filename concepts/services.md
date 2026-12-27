@@ -1,19 +1,8 @@
 # Services
 
-Services are plain Lua tables loaded early in `fxmanifest.lua`'s `server_scripts`, right after the ORM layer and the `Hooks` module:
+Services are Lua tables exposed as globals. Core files are listed explicitly in `fxmanifest.lua` in dependency order; module and plugin files load after the core bootstrap. There is no plugin `initialize`/`shutdown` lifecycle manager: a loaded file runs its top-level code, and services that need player cleanup register their own `playerDropped` handler.
 
-```
-core/server/Services/Hooks.lua
-core/server/Services/ActionService.lua
-core/server/Services/InteractionService.lua
-core/server/Services/PolicyService.lua
-core/server/Services/NotificationService.lua
-core/server/Services/ProgressService.lua
-core/server/Services/KeybindService.lua
-core/server/Services/*.lua
-```
-
-Because they're globals loaded in this fixed order, later services can call earlier ones directly (e.g. `ActionService` calls `PolicyService.check` and `NotificationService.notify`).
+This shared-resource layout lets code call core services directly. It also makes load order part of the interface, so a new core dependency or module/plugin script tier must be reflected in the manifest and its load-order checks.
 
 ## Event naming
 
@@ -33,30 +22,37 @@ This is a naming convention only, not a validated/enforced one; nothing in the f
 
 ## Obelisk
 
-A shared wrapper (`core/shared/Obelisk.lua`, loaded on both server and client) around FiveM's raw event natives. Every service in this file uses it instead of calling `RegisterNetEvent`/`TriggerServerEvent`/`TriggerClientEvent` directly. It always takes the full event name string (no auto-namespacing); the caller is responsible for following the naming convention above.
+A shared wrapper (`core/shared/Obelisk.lua`, loaded on both server and client) around FiveM's raw event natives. It always takes the full event name string; the caller is responsible for the naming convention above.
 
 - **`Obelisk.emit(eventName, ...)`** / **`Obelisk.on(eventName, callback)`**: local-only, same-side. `emit` is `TriggerEvent`; `on` is `AddEventHandler` only, deliberately without `RegisterNetEvent`, so a local-only event never becomes remotely triggerable by the other side just because you registered a handler for it. Both work on server or client.
-- **`Obelisk.emitClient(eventName, target, ...)`** (server only): `TriggerClientEvent`. `target` is a player server ID, or `-1` for everyone.
-- **`Obelisk.onServer(eventName, callback)`** (server only): the receiving half of a client's `emitServer`, registered via `RegisterNetEvent` + `AddEventHandler`.
+- **`Obelisk.emitClient(eventName, player, ...)`** (server only): sends to one `Player`; `-1` is the only accepted numeric target and broadcasts to all clients.
+- **`Obelisk.onClient(eventName, callback)`** (server only): the receiving half of a client's `emitServer`, registered via `RegisterNetEvent` + `AddEventHandler`. The callback gets the resolved `Player` as its first argument, followed by the client payload. Events without a registered player are dropped.
 - **`Obelisk.emitServer(eventName, ...)`** (client only): `TriggerServerEvent`.
-- **`Obelisk.onClient(eventName, callback)`** (client only): the receiving half of a server's `emitClient`.
+- **`Obelisk.onServer(eventName, callback)`** (client only): the receiving half of a server's `emitClient`; callback arguments are the server payload, with no Player argument.
 
 Calling a wrong-side method (e.g. `Obelisk.emitClient` from client code) throws `'Obelisk.<name> can only be called from the <side>'` immediately, rather than silently misbehaving. `core/shared/Obelisk.lua` picks the right set of methods once at load time via `IsDuplicityVersion()`.
 
 ```lua
 -- server
-Obelisk.emitClient('myplugin:client:open', source, { page = 'shop' })
-Obelisk.onServer('myplugin:server:buy', function(itemId)
-    local source = source
-    -- ...
+Obelisk.emitClient('core:server:interaction-syncAll', player, InteractionService.getAll())
+Obelisk.onClient('core:client:interaction-use', function(player, interactionId)
+    InteractionService.use(player, interactionId)
 end)
 
 -- client
-Obelisk.onClient('myplugin:client:open', function(data)
-    WebView.openPage(data.page)
+Obelisk.onServer('core:server:interaction-syncAll', function(interactions)
+    InteractionService.interactions = interactions
 end)
-Obelisk.emitServer('myplugin:server:buy', 'water')
+Obelisk.emitServer('core:client:interaction-use', interactionId)
 ```
+
+Server net-event callbacks receive a `Player`, not the raw FiveM source number. Call `player:getSource()` only when a native or another service explicitly needs that number. `Obelisk.emitClient` and `NotificationService` take a `Player` (except the `-1` broadcast sentinel on `emitClient`).
+
+## PlayerService
+
+`PlayerService` creates a `Player` wrapper for each connection. `Obelisk.onClient` uses it to resolve incoming event sources. Use `PlayerService.get(source)` when starting from a numeric FiveM source, or `PlayerService.getAll()` to enumerate connected players. The wrapper exposes `getSource()`, `getName()`, `getIdentifier(type)`, `notify(data)`, and `emit(eventName, ...)`.
+
+Players are added on `playerJoining` and removed on `playerDropped`. On a `core` resource restart, the service also re-registers already-connected players because FXServer does not fire `playerJoining` again for those sessions.
 
 ## WebView
 
@@ -64,7 +60,7 @@ Obelisk.emitServer('myplugin:server:buy', 'water')
 
 ## Hooks
 
-A minimal event-hook system (`core/server/Services/Hooks.lua`), loaded before every other service so they can all register and run hooks against each other's lifecycle events.
+A small in-process hook system (`core/server/Services/Hooks.lua`). Core loads the file before any action, interaction, notification, or death hook is invoked; plugin/module scripts can register callbacks while their chunks load.
 
 - **`Hooks.registerHook(hookName, callback)`**: registers `callback` under `hookName`. Multiple callbacks can register under the same name; they run in registration order.
 - **`Hooks.runHook(hookName, finalCallback, ...)`**: runs every callback registered under `hookName`, passing `...` to each, then calls `finalCallback(results)` once they've all finished. `results` is an array of each callback's return value, in registration order.
@@ -77,14 +73,15 @@ Each callback can be synchronous or asynchronous:
 A callback that errors is caught via `pcall`; the error is printed and that callback's slot in `results` is left `nil`, but the chain continues to the next callback rather than aborting.
 
 ```lua
-Hooks.registerHook('interaction:use', function(source, interaction)
-    print(('[MyPlugin] %s used %s'):format(source, interaction.label))
+Hooks.registerHook('interaction:use', function(player, interaction)
+    print(('[MyPlugin] %s used %s'):format(player:getName(), interaction.label))
     return true -- synchronous result
 end)
 
-Hooks.registerHook('action:before:open_stash', function(source, data)
+Hooks.registerHook('action:before:open_stash', function(player, data)
     return function(cb)
-        PolicyService.checkSync(source, 'custom', 'stash-cooldown')
+        local allowed = PolicyService.check(player, 'action', 'open_stash')
+        if not allowed then cb(false); return end
         cb(true) -- asynchronous result, via the callback
     end
 end)
@@ -92,23 +89,23 @@ end)
 
 Hooks the built-in services already run, that a plugin/module can register against without modifying core:
 
-- **`action:before:<actionId>`** / **`action:after:<actionId>`**: run by `ActionService.execute` around the action handler. Any callback returning `false` from `action:before:<actionId>` cancels the action before it runs.
-- **`interaction:use`**: run by `InteractionService.use` after a successful interaction (policy passed, associated action executed).
-- **`notification:sent`**: run by `NotificationService.notify`, but only for a specific `target` (never for a `-1` broadcast).
-- **`death:handle`**: run by `DeathService:handlePlayerDeath`. If any callback's result is truthy, the default respawn/heal behavior is skipped, letting a plugin (e.g. a custom death screen) take over entirely.
+- **`action:before:<actionId>`** / **`action:after:<actionId>`**: `ActionService.execute` checks attached action policies first, then runs before hooks, the handler, and (if the handler returns without throwing) after hooks. A before-hook result of `false` vetoes the handler. Hook arguments are `(player, data)`.
+- **`interaction:use`**: `InteractionService.use` emits this after it dispatches the associated action. The callback receives `(player, interaction)`; the hook also runs when the dispatched action reports a denial or handler error.
+- **`notification:sent`**: `NotificationService.notify` runs this for the target `Player` and notification payload.
+- **`death:handle`**: `DeathService:handlePlayerDeath(player)` runs this hook and skips its default heal if a callback returns a truthy result. The current code defines this method, but no core event handler calls it automatically; a caller must invoke it.
 
 ## ActionService
 
 A registry/dispatcher for named, server-executed operations — the thing keybinds, interactions, and UI events all funnel through.
 
-- **`ActionService.register(actionId, handler, options)`** — registers a handler, `function(source, data)`. Re-registering an `actionId` prints a warning and overwrites it.
-- **`ActionService.execute(source, actionId, data)`** — runs the action for a player. It runs the `action:before:<actionId>` hook first (any hook returning `false` cancels the action), then checks `PolicyService.check(source, 'action', actionId, ...)` before invoking the handler, then runs `action:after:<actionId>`. If a policy denies the action, the player gets an `error`-type `NotificationService.notify` and the handler never runs. Actions with no attached policies are allowed by default.
+- **`ActionService.register(actionId, handler, options)`** — registers a handler with the shape `function(player, data)`. Re-registering an `actionId` prints a warning and overwrites it. Registrations made before database initialization are queued and persisted during bootstrap.
+- **`ActionService.execute(player, actionId, data)`** — synchronously returns `ok, reason` (`reason` is `ok`, `denied`, `veto`, or `error`). It checks policies first, then before hooks, invokes the handler, and runs after hooks if the handler returns without throwing. A policy denial sends an error notification to a non-system player and does not call the handler. No attached policies means allowed; missing or failing attached policies deny.
 - **`ActionService.get(actionId)`** — returns the registered `{id, handler, options}` entry or `nil`.
 - **`ActionService.getAll()`** — returns the full registry table.
 - **`ActionService.exists(actionId)`** — boolean.
 - **`ActionService.unregister(actionId)`** — removes a registration.
 
-Clients trigger actions over the network via the `core:client:action-execute` net event, which calls `ActionService.execute(source, actionId, data)` directly — this is why `PolicyService` enforcement in `execute` matters: without it, any client could invoke any registered action with arbitrary data.
+The registered `core:client:action-execute` event dispatches into `ActionService.execute`; the keybind and interaction services also call it after resolving the connected `Player`. Action data comes from the caller, so handlers still need to validate the meaning and ownership of any supplied IDs.
 
 ## InteractionService
 
@@ -120,7 +117,7 @@ A registry of spatial (coordinate + range) world interactions, used for things l
 - **`InteractionService.getNearby(x, y, z, range)`** — returns enabled interactions within `range` (or the interaction's own configured range) of a point.
 - **`InteractionService.update(interactionId, data)`** — merges fields into an existing interaction and re-broadcasts it.
 - **`InteractionService.setEnabled(interactionId, enabled)`** — toggles an interaction and re-broadcasts it.
-- **`InteractionService.use(source, interactionId)`** — server-side handler for a player using an interaction: re-validates the player is within `range + 1.0` (latency tolerance) of the interaction, runs `PolicyService.check(source, 'interaction', interactionId, ...)`, and on success calls `ActionService.execute(source, interaction.action, {interactionId, interaction})` and runs the `interaction:use` hook.
+- **`InteractionService.use(player, interactionId)`** — server-side handler for a player using an interaction. It checks that the interaction exists and is enabled, then verifies the player's server-side position is within `range + 1.0`. It checks an interaction policy only when the live interaction came from a persisted `interactions` row (`registerFromDb`); dynamic interactions have no persisted policy ID. If an action is configured, it dispatches it through `ActionService.execute(player, ...)`, then runs the `interaction:use` hook.
 
 Clients trigger use via the `core:client:interaction-use` net event; a fresh client requests the full registry via `core:client:interaction-requestAll`, answered with `core:server:interaction-syncAll`.
 
@@ -128,44 +125,41 @@ Clients trigger use via the `core:client:interaction-use` net event; a fresh cli
 
 Composable authorization middleware, backed by two database pivot tables — `action_policy` and `interaction_policy` — that attach named policies to a resource (an action ID or interaction ID).
 
-- **`PolicyService.register(policyId, validator, options)`** — `validator` is `function(source, resource, config) -> allowed, reason`, where `resource` is `{type, id}`.
+- **`PolicyService.register(policyId, validator, options)`** — `validator` is `function(player, resource, config) -> allowed, reason`, where `resource` is `{type, id}`.
 - **`PolicyService.attach(resourceType, resourceId, policyId, config)`** — `resourceType` is `'action'` or `'interaction'` (an allowlist; any other value errors). Upserts a row into `action_policy`/`interaction_policy` with the JSON-encoded `config`.
 - **`PolicyService.detach(resourceType, resourceId, [policyId])`** — removes one attached policy, or all of them if `policyId` is omitted.
 - **`PolicyService.getPolicies(resourceType, resourceId)`** — returns `{ {policyId, config}, ... }` read back from the pivot table.
-- **`PolicyService.check(source, resourceType, resourceId, callback)`** — async; runs every attached policy's validator in order via `callback(allowed, reason)`. No attached policies means allowed by default; the first failing (or erroring) policy short-circuits the chain.
-- **`PolicyService.checkSync(source, resourceType, resourceId)`** — synchronous equivalent, returns `allowed, reason`.
+- **`PolicyService.check(player, resourceType, resourceId)`** — synchronous. Returns `allowed, reason`; no attachments allow the operation. The first validator that denies, errors, or is unavailable denies the operation.
 
-`ActionService.execute` and `InteractionService.use` both call into `PolicyService.check` before running their handlers, which is how policies actually gate access.
+`ActionService.execute` and persisted-interaction dispatch call `PolicyService.check` before running action handlers. `PolicyService.attach` accepts only `'action'` and `'interaction'` resource types; dynamic interactions cannot have persisted interaction-policy rows.
 
 ## NotificationService
 
 Sends notifications to the client's Vue 3 UI via NUI/net events.
 
-- **`NotificationService.notify(target, data)`** — the base call. `target` is a player server ID, or `-1` for everyone. `data` is `{type, title, description, duration, color}`; `type` defaults to `'default'` and is validated against `NotificationService.TYPES` (`info`, `default`, `warning`, `danger`, `error`, `success`) unless a custom `color` is given. `duration` defaults to `5000` (ms). Sends `core:server:notification-show` to the client and runs the `notification:sent` hook (for a specific target, not a broadcast).
-- **`NotificationService.success(target, title, description, [duration])`**
-- **`NotificationService.error(target, title, description, [duration])`**
-- **`NotificationService.warning(target, title, description, [duration])`**
-- **`NotificationService.info(target, title, description, [duration])`**
+- **`NotificationService.notify(player, data)`** — sends to one connected `Player`. `data` is `{type, title, description, duration, color}`; `type` defaults to `'default'`, `duration` to `5000` ms. It emits the existing `core:server:notification-show` event and runs the `notification:sent` hook. This service has no broadcast or numeric-source overload.
+- **`NotificationService.success(player, title, description, [duration])`**
+- **`NotificationService.error(player, title, description, [duration])`**
+- **`NotificationService.warning(player, title, description, [duration])`**
+- **`NotificationService.info(player, title, description, [duration])`**
 
-Each of the four convenience wrappers just calls `notify` with the matching `type`. This matches the pattern used in real action handlers, e.g. `plugins/oblsk_character-selection/server/actions/ExampleAction.lua`:
+Each of the four convenience wrappers just calls `notify` with the matching `type`. This matches the built-in item action in `modules/oblsk_items/server/actions/ItemActions.lua`:
 
 ```lua
-NotificationService.success(source, 'Oblsk_character-selection', 'Action executed successfully!')
+NotificationService.success(player, 'Hunting', 'Action executed successfully!')
 ```
 
-Clients can also self-trigger a notification via the `core:client:notification-show` net event, which calls `NotificationService.notify(source, data)` for the sending player.
+The `core:client:notification-show` event also resolves the sender to a `Player` before calling `NotificationService.notify`.
 
 ## ProgressService
 
 Queue-based, per-player progress bars shown on the client via the Vue UI.
 
-- **`ProgressService.start(target, data, onComplete, onCancel)`** — `data` is `{label, duration, canCancel}` (`label` defaults to `'Progress...'`, `duration` to `5000` ms, `canCancel` to `true`). Generates and returns a `progressId`, sends `core:server:progress-start` to the client, and schedules an automatic `ProgressService.complete` call via `SetTimeout` once `duration` elapses.
-- **`ProgressService.complete(target, progressId)`** — removes the tracked progress, sends `core:server:progress-complete`, and calls `onComplete(target)` if one was given.
-- **`ProgressService.cancel(target, progressId)`** — removes the tracked progress, sends `core:server:progress-cancel`, and calls `onCancel(target)` if one was given.
-- **`ProgressService.cancelAll(target)`** — cancels every active progress bar for a player.
-- **`ProgressService.getActive(target)`** — returns the player's active-progress table.
+- **`ProgressService.start(source, data, onComplete, onCancel)`** — takes a numeric player source and returns `progressId` or `nil, reason`. `data` is `{label, duration, canCancel}` (`duration` defaults to `5000` ms and is capped at one day). The server owns the deadline and auto-completes it; callbacks receive the current `Player`.
+- **`ProgressService.complete(player, progressId)`** / **`cancel(player, progressId)`** — trusted server calls that consume only progress owned by that Player. Server cancellation may bypass `canCancel`.
+- **`ProgressService.cancelAll(source)`** / **`getActive(source)`** — take the numeric player source.
 
-Progress state is also cleared automatically on `playerDropped`. Clients report completion/cancellation back via the `core:client:progress-complete` / `core:client:progress-cancel` net events.
+Progress state is cleared on `playerDropped`. Client completion/cancel events are requests: completion is accepted after the server deadline, and cancellation only when the progress is cancellable. The existing `core:client:progress-complete` and `core:client:progress-cancel` event names remain unchanged.
 
 ## KeybindService
 
@@ -174,14 +168,14 @@ Resolves the key bound to an action through a three-tier model: an action's decl
 - **`KeybindService.resolve(actionId, accountId, characterId)`** — resolves a single action's effective key: default → account override (if set) → character override (if set).
 - **`KeybindService.resolveAll(accountId, characterId)`** — resolves every registered action, returning `{actionId -> key}`.
 - **`KeybindService.setOverride(scope, ownerId, actionId, key)`** / **`clearOverride(scope, ownerId, actionId)`** — write/clear an override (`scope` is `'account'` or `'character'`; anything else raises an error).
-- **`KeybindService.syncToClient(source)`** — resolves that player's `accountId`/`characterId` (soft dependency on `AccountService`/`CharacterService`, so a core-only server still resolves default-only keybinds) and pushes the resolved `{actionId -> key}` map via `core:server:keybinds-sync`.
-- **`KeybindService.handlePress(source, actionId)`** — verifies the action exists via `ActionService.exists`, then calls `ActionService.execute(source, actionId, {})`.
+- **`KeybindService.syncToClient(player)`** — resolves that player's account/character IDs and pushes the resolved `{actionId -> key}` map via `core:server:keybinds-sync`.
+- **`KeybindService.handlePress(player, actionId)`** — verifies the action exists, then calls `ActionService.execute(player, actionId, {})`.
 
 Clients report key presses via the `core:client:keybinds-pressed` net event and can request a re-sync via `core:client:keybinds-requestSync`; new players are synced automatically shortly after `playerJoining`. The client dispatch loop matches raw keyboard state (`IsRawKeyPressed`, not `IsControlJustPressed` — most keys have no native GTA5 control mapping) against the resolved map, skipping dispatch while the NUI has focus. The `oblsk_keybinds` plugin owns the rebind settings screen; it holds no keybind data of its own, just calls back into this service.
 
 ## EntityStreamerService
 
-Budgeted, chunk-based spatial streaming for world entities (peds, objects, pickups, blips, markers) — spawns/despawns them per player based on position, so a plugin that wants ambient NPCs or props doesn't spawn/manage them itself. Backed by an `entities` table via the `Entity` model (`core/core/server/Models/Entity.lua`), with matching server (`core/server/Services/EntityStreamerService.lua`) and client (`core/client/Services/EntityStreamerService.lua`) halves.
+Budgeted, chunk-based spatial streaming for world entities (peds, objects, pickups, blips, markers) — spawns/despawns them per player based on position, so a plugin that wants ambient NPCs or props doesn't spawn/manage them itself. Backed by an `entities` table via the `Entity` model (`core/server/Models/Entity.lua`), with matching server (`core/server/Services/EntityStreamerService.lua`) and client (`core/client/Services/EntityStreamerService.lua`) halves.
 
 - The world is divided into fixed 100-unit chunks (`EntityStreamerService.chunkSize`). Each player streams the chunks around their position, degrading through three tiers under budget pressure:
   - **Tier 1** (full) — the player's chunk plus all 8 neighbors (9 chunks).
@@ -217,4 +211,4 @@ See `docs/superpowers/specs/2026-08-12-entity-streamer-design.md` for the full d
 
 ## Other services
 
-`core/server/Services/*.lua` also loads a few additional services not detailed here: `BlipService`, `DeathService`, `MarkerService`, and `PedService`. They're currently empty stubs, loaded automatically via that fxmanifest wildcard alongside the services above.
+The manifest also lists `BlipService`, `DeathService`, `MarkerService`, and `PedService`. `BlipService`, `MarkerService`, and `PedService` are empty placeholder files. `DeathService:handlePlayerDeath(player)` runs the `death:handle` hook and heals the player's ped if no hook result handles the death; the framework does not currently call this method from an automatic death event.
