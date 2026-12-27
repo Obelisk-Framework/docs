@@ -3,11 +3,11 @@ import { defineConfig } from 'vitepress'
 export default defineConfig({
   title: 'Obelisk Framework',
   description: 'A modern FiveM framework with Lua, Vue 3, and MariaDB/PostgreSQL',
-  base: '/docs/',
+  base: '/',
   ignoreDeadLinks: false,
 
   head: [
-    ['link', { rel: 'icon', type: 'image/png', href: '/docs/logo.png' }]
+    ['link', { rel: 'icon', type: 'image/png', href: '/logo.png' }]
   ],
 
   themeConfig: {
