@@ -86,7 +86,7 @@ modules/Garage/
 └── shared/
 ```
 
-The prompt also offers `Interactions`, `Keybinds`, `Policies`, and `Vue Component`, but this generator currently creates no files for those selections. The generated `server/actions/Example.lua` only returns a handler; nothing in the scaffold registers it. Generated server/client service files define `initialize()` functions, but module service initializers are not called automatically. The generated action uses a raw numeric `source`, while runtime action handlers receive a `Player`; adapt it before registration. A generated migration also creates or updates `server/migrations.json`.
+The prompt also offers `Interactions`, `Keybinds`, `Policies`, and `Vue Component`, but this generator currently creates no files for those selections. The generated `server/actions/Example.lua` registers a Player-based action when the file loads. Generated server/client service files define `initialize()` functions, but module service initializers are not called automatically. A generated migration also creates or updates `server/migrations.json`.
 
 ## `make:plugin`
 
@@ -153,7 +153,7 @@ plugins/Garage/
             └── Garage.vue
 ```
 
-The `Interactions`, `Keybinds`, and `API Endpoints` choices currently create no files. The generated `web/` directory has a package and component but no `routes.js`, so it is not added to the core Vue router until you create that route export and include/build the component in the core NUI setup. `server/actions/ExampleAction.lua` returns a raw-source handler and is not registered by `main.lua`; the inline action in `server/main.lua` is registered, but its generated numeric-source parameter must be changed to `player` to match `ActionService`. Generated service `initialize()` methods are not called by a plugin lifecycle manager. Plugin seeder files are loaded by the manifest but are not run automatically; bootstrap currently runs only the core `DefaultActionsSeeder`.
+The `Interactions`, `Keybinds`, and `API Endpoints` choices currently create no files. The generated `web/` directory has a package and component but no `routes.js`, so it is not added to the core Vue router until you create that route export and include/build the component in the core NUI setup. `server/actions/ExampleAction.lua` registers its example action when the file loads; edit that handler or add another action file rather than registering the same action ID again in `main.lua`. Generated service `initialize()` methods are not called by a plugin lifecycle manager. Plugin seeder files are loaded by the manifest but are not run automatically; bootstrap currently runs only the core `DefaultActionsSeeder`.
 
 ## `make:model`
 
@@ -302,17 +302,18 @@ list — `Core`, `Module`, `Plugin`.
 - `Module` → `modules/<module>/server/actions/<Name>.lua`
 - `Plugin` → `plugins/<plugin>/server/actions/<Name>.lua`
 
-The current template is a `return function(source, data) ... end` handler with player-existence checks and `NotificationService` calls, and the command prints a reminder to register it with `ActionService.register('<actionId>', require('<path>'))`. Runtime action handlers receive a `Player`, not a numeric source, so adapt the template before registration. For a handler that uses FiveM natives, get the source explicitly:
+The generated file calls `ActionService.register('<actionId>', handler, { label = '<name>' })` when it loads. Its handler receives the framework `Player` and `data`; use `player:getSource()` when a FiveM native needs a numeric source:
 
 ```lua
-return function(player, data)
+ActionService.register('open_door', function(player, data)
     local source = player:getSource()
     local playerPed = GetPlayerPed(source)
-    NotificationService.success(player, 'OpenDoor', 'Action completed')
-end
+    -- Add the action logic here.
+    return true
+end, { label = 'Open door' })
 ```
 
-The returned file is not registered merely because it exists under `server/actions/`; add registration in a module or plugin server script that loads it. The `Core` output path, `core/server/actions/<Name>.lua`, also has no current server manifest tier, so add a matching tier or move the file to a loaded path before relying on it. Module and plugin `server/actions/` paths do have manifest tiers.
+Action files under core, module, and plugin server action paths load through the root manifest. The Core output path has a dedicated `core/server/actions/*.lua` manifest tier. The generator leaves an existing action file untouched, so choose a new name or edit the existing file when you run it again. Do not add a second registration for the generated action ID.
 
 **Example:**
 
@@ -410,7 +411,7 @@ list — `Core`, `Module`, `Plugin`.
 - `Module` → `modules/<module>/server/policies/<Name>Policy.lua`
 - `Plugin` → `plugins/<plugin>/server/policies/<Name>Policy.lua`
 
-The generated file defines a validator and calls `PolicyService.register('<policyId>', validator, { description = '...' })`; the validator template takes a numeric `source`, while runtime validators receive `player, resource, config`. Use `player:getSource()` only for natives that need the numeric ID. Core and plugin policy directories have manifest tiers, but there is no `modules/*/server/policies/**/*.lua` tier, so a generated module policy file is not loaded automatically. `PolicyService.attach` writes to the database: call it after the policy is registered and migrations have created the pivot tables. The command's printed usage example shows an attachment call, but the generator does not create that wiring.
+The generated file defines a validator and calls `PolicyService.register('<policyId>', validator, { description = '...' })`. The validator receives `player, resource, config`; use `player:getSource()` only for natives that need the numeric ID. Core and plugin policy directories have manifest tiers, but there is no `modules/*/server/policies/**/*.lua` tier, so a generated module policy file is not loaded automatically. `PolicyService.attach` writes to the database: call it after the policy is registered and migrations have created the pivot tables. The command's printed usage example shows an attachment call, but the generator does not create that wiring.
 
 **Example:**
 

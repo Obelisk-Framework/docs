@@ -23,7 +23,7 @@ plugins/TownHall/
     └── actions/ExampleAction.lua
 ```
 
-The generated migration creates a `townhall_data` table with an ID, JSON `data`, and timestamps. The plugin action file returns a handler, but `server/main.lua` does not require or register that file. The inline example action in `server/main.lua` is registered. Both generated action examples use a numeric `source`; update them to the runtime `Player` argument before using them. The migration is listed in `server/migrations.json` for bootstrap to run.
+The generated migration creates a `townhall_data` table with an ID, JSON `data`, and timestamps. The action file at `server/actions/ExampleAction.lua` registers its Player-based example when the file loads through the root manifest. `server/main.lua` does not add a second action registration. The migration is listed in `server/migrations.json` for bootstrap to run.
 
 The generator also offers `Interactions`, `Keybinds`, and `API Endpoints`, but currently creates no files for those choices. The Vue choice creates a package and component, but no `routes.js`, and plugin service `initialize()` functions are not called by a lifecycle manager. Treat the generated code as a scaffold to review and wire.
 
@@ -47,7 +47,7 @@ The scaffold includes starter `name` and `description` fields; replace those wit
 
 ## 3. Add an action
 
-Action handlers receive `function(player, data)`. `player` is the framework `Player` wrapper; use `player:getSource()` only when a FiveM native needs the numeric source. Replace the generated example registration in `plugins/TownHall/server/main.lua` with an action that uses the current contract:
+Action handlers receive `function(player, data)`. `player` is the framework `Player` wrapper; use `player:getSource()` when a FiveM native needs the numeric source. Replace the generated handler in `plugins/TownHall/server/actions/ExampleAction.lua` with this action. Keep one registration for the action ID; the generated file loads on its own:
 
 ```lua
 ActionService.register('townhall:announce', function(player, data)
