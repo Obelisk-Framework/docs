@@ -88,7 +88,7 @@ Use `ActionService.register(actionId, handler, options)` for server actions. Att
 ## Data and external resources
 
 - Use models and the query builder for standard reads and writes. Use parameterized values for raw SQL.
-- Use `Database.transaction` for atomic multi-statement writes. Native transactions currently require `oblsk_connector`; do not emulate a transaction with separate pooled queries.
+- Use `Database.transaction` for atomic multi-statement writes. The selected connector needs a native `transactionSync` adapter (`oblsk_connector`, `oxmysql`, `ghmattimysql`, or a compatible resource selected with `db_connector`). Only `oblsk_connector` enforces `expectedAffectedRows`; other adapters reject guarded batches before dispatch. Do not emulate transactions with separate pooled queries or retry unknown outcomes.
 - Put schema changes in migrations and preserve old data during upgrades.
 - Treat connector and framework calls as explicit dependencies. Use `exports` only for genuinely separate resources such as `oblsk_connector` or `screencapture`.
 

@@ -36,7 +36,7 @@ Use a running server for features that depend on CitizenFX. After deploying a bu
 2. Join with a player and verify Player registration, account/character linking, and the handshake.
 3. Trigger an action or interaction from both its intended path and a forged or stale payload. Confirm the handler reloads and authorizes the current server-side record.
 4. Test the NUI open, focus, callback, server response, close, and resource-restart paths in the CEF browser.
-5. Exercise database writes and native transactions through the configured `oblsk_connector` against a disposable database.
+5. Exercise database writes and native transactions through the selected connector against a disposable database. Include an `expectedAffectedRows` guard only when testing `oblsk_connector`; other adapters reject guarded batches before dispatch.
 6. Verify scheduler jobs with the action id and schedule type that will be used in production.
 
 Core unit tests cannot prove net-event delivery, real proximity checks, key input, NUI focus/rendering, connector I/O, or native transaction behavior. Keep those checks in a live server smoke-test plan; use a test server and disposable data for writes.

@@ -81,4 +81,4 @@ Keep the SQL dump outside the live database volume. A code rollback does not rev
 
 Change both the Compose profile and the ORM driver. For PostgreSQL, set the connection string to the `postgres` service and set `db_driver "postgres"`. Start `postgres` and `fxserver` under the PostgreSQL profile. Do not run the MariaDB profile alongside it. See [ORM dialects](/concepts/orm#dialects).
 
-Native atomic transactions currently require `oblsk_connector`. Other supported MySQL connector resources can run ordinary ORM queries but return `unsupported` for `Database.transaction`.
+Native atomic transactions require a selected resource with a native `transactionSync` adapter. Obelisk includes adapters for `oblsk_connector`, `oxmysql`, and `ghmattimysql`; a compatible third-party resource can be selected with `db_connector`. `mysql-async` supports ordinary ORM queries but not `Database.transaction`. Only `oblsk_connector` supports `expectedAffectedRows`; other adapters reject guarded batches before dispatch.
