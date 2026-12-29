@@ -87,6 +87,16 @@ item:delete()                                      -- sync
 item:deleteAsync(function(ok) ... end)            -- async
 ```
 
+Use `Database.runAsync()` to schedule another synchronous operation, such as a custom query:
+
+```lua
+Database.runAsync(function()
+    return Inventory:where('owner', charId):count()
+end, function(matches)
+    print(('Inventories for owner: %d'):format(matches))
+end)
+```
+
 `save`/`saveAsync` decide insert vs. update from `instance.exists`: a freshly-`new`'d instance inserts (and then has its primary key set from the insert id), while an instance loaded via `find`/`get`/`create` updates in place.
 
 ### Attribute access

@@ -1,6 +1,6 @@
 # Services
 
-Services are Lua tables exposed as globals. Core files are listed explicitly in `fxmanifest.lua` in dependency order; module and plugin files load after the core bootstrap. There is no plugin `initialize`/`shutdown` lifecycle manager: a loaded file runs its top-level code, and services that need player cleanup register their own `playerDropped` handler.
+Services are Lua tables exposed as globals. Core files are listed explicitly in `fxmanifest.lua` in dependency order; module and plugin files load after the core bootstrap. A loaded file runs its top-level code, and modules/plugins can also register ordered callbacks with `LifecycleService`; it does not discover or call service `initialize`/`shutdown` methods. Services that need player cleanup register their own `playerDropped` handler.
 
 This shared-resource layout lets code call core services directly. It also makes load order part of the interface, so a new core dependency or module/plugin script tier must be reflected in the manifest and its load-order checks.
 
