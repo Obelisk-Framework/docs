@@ -68,6 +68,8 @@ If database initialization or a migration fails, bootstrap stops before READY.
 
 Core bootstrap starts database initialization in a thread, so the manifest continues loading module and plugin chunks while boot work proceeds. Plugin code that needs a ready database should wait for `Database.isReady()` before querying it. Migration discovery uses the generated registries; Lua script loading uses the manifest. A registry entry does not load a file, and a manifest entry does not register a migration. See [Modules & Plugins](/concepts/modules-and-plugins) for the current tiers and generator limits.
 
+Application code can use `Obelisk.ready(callback)` to wait for startup on the current side. The callback receives `(true, nil)` after success or `(false, failureReason)` after failure; callbacks registered after startup settles run immediately. `Obelisk.isReady()` reports whether startup succeeded. Callback errors are logged without stopping other readiness callbacks. The bootstrap-only `_markReady()` and `_markFailed(reason)` hooks settle internal state. On the server, `playerConnecting` is deferred until startup finishes; failure rejects the connection with a general message while details stay in server logs. The client settles readiness after bootstrap setup.
+
 ## Player lifecycle
 
 ~~~text
