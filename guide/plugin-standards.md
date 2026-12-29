@@ -1,7 +1,5 @@
 # Plugin Standards
 
-> **Source version:** This handbook follows a local framework worktree that is ahead of the public `main` branch. Some APIs shown here may not exist in the public branch yet. Check the source version installed on your server before copying an example.
-
 Start a standalone plugin repository from [HELITS-Development/plugin_template](https://github.com/HELITS-Development/plugin_template). Prefix the standalone repository name with `plugin_`, for example `plugin_oblsk_catalog`. When installed in a framework checkout, its directory under `plugins/` is a bundled plugin key; it is not a separate FiveM resource.
 
 Every plugin README must include at least one screenshot, GIF, or video showing the plugin. Use a GIF or video when a screenshot cannot show the interaction. Keep the media in the plugin repository and link it from the README with a relative path.
@@ -12,11 +10,11 @@ A plugin is loaded by the framework resource's root `fxmanifest.lua`.
 
 - Do not add a nested `fxmanifest.lua` or a separate `ensure` line for a plugin.
 - Do not add cross-resource `exports.<plugin>` calls between bundled plugins. They share the server Lua environment; call a service global directly.
-- The root manifest has explicit tiers. Files in a new server or client subdirectory do not load until that tier is in the manifest.
-- Load order is by tier, with plugin top-level `server/*.lua` and `client/*.lua` entries loaded after service/action tiers. Do not rely on a lifecycle manager calling service `initialize()`; the framework does not discover and invoke those methods.
+- Core files are listed in explicit dependency order; module and plugin files under `shared/`, `server/`, and `client/` are loaded by recursive globs. Scripts outside those package directories or a new core tier need a manifest change.
+- The root manifest loads core services first, then recursively loads module and plugin server Lua before server bootstrap. Module and plugin client Lua also load recursively before client bootstrap. Do not rely on a lifecycle manager calling service `initialize()`; the framework does not discover and invoke those methods.
 - A generated registry entry tells bootstrap which plugin directories to visit; each plugin's `server/migrations.json` lists its migrations. Its Lua scripts are loaded by the manifest. These are separate mechanisms.
 
-The root manifest currently covers shared Lua, server models/extensions/services/policies/actions/commands/Config/seeders and top-level scripts, plus client services and top-level scripts. Use existing tier names and casing. The current manifest has no `server/interactions/` or `client/actions/` plugin tier. Keep registration in a loaded `main.lua` or add a deliberate manifest tier.
+The root manifest recursively loads Lua under module and plugin `shared/`, `server/`, and `client/` directories. Put package code under those directories and respect the explicit core service order; no extra plugin manifest tier is needed for nested Lua files.
 
 ## Suggested layout
 
