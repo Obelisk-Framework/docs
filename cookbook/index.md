@@ -271,7 +271,7 @@ Open the page from server Lua with `WebView.openFor(player, '/MyFeature')`, or c
 
 ## Commit multiple writes atomically
 
-`Database.transaction` collects statements and sends the batch to `oblsk_connector`'s native transaction API. A single statement can require a particular affected-row count to guard a balance update.
+`Database.transaction` collects statements and sends the batch to the selected connector's native transaction API. `oblsk_connector`, `oxmysql`, and `ghmattimysql` support unguarded atomic batches; only `oblsk_connector` enforces a particular affected-row count for a guarded balance update. This guarded example therefore requires `oblsk_connector`. Set `db_connector` to select one started resource explicitly, or let the framework choose from its built-in order.
 
 ~~~lua
 local ok, outcome = Database.transaction(function(tx)
@@ -293,7 +293,7 @@ end
 return true
 ~~~
 
-Validate `amount` and both account records before queuing. The transaction callback cannot inspect write results or branch on them. With other connectors, transactions return `false, 'unsupported'`; there is no non-atomic fallback. An exception or missing definitive result from the native connector has an unknown outcome, so do not automatically retry it.
+Validate `amount` and both account records before queuing. The transaction callback cannot inspect write results or branch on them. `mysql-async` has no native transaction adapter and returns `false, 'unsupported'`. `oxmysql`, `ghmattimysql`, and third-party adapters reject batches containing `expectedAffectedRows` before dispatch. A callback error returns `false, 'not_started'`; an exception or missing definitive result from the native connector has an unknown outcome, so do not automatically retry it. The former pooled-query fallback was removed; use `Database.transaction`.
 
 ## Hook an action
 
