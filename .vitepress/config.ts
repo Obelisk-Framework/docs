@@ -152,6 +152,7 @@ export default defineConfig({
             { text: 'Scheduler', link: '/reference/api/scheduler' },
             { text: 'Secure Events', link: '/reference/api/secure-event' },
             { text: 'Settings', link: '/reference/api/settings' },
+            { text: 'Shared Utilities', link: '/reference/api/shared-utilities' },
             { text: 'Storage', link: '/reference/api/storage' },
             { text: 'Unique IDs', link: '/reference/api/unique-id' },
             { text: 'Weather', link: '/reference/api/weather' },
