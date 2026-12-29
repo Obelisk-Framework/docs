@@ -20,15 +20,15 @@ The server load order is approximately:
 
 Client and shared code have separate entries. Module and plugin client scripts load before client bootstrap. The manifest uses recursive module and plugin globs; files under these paths load without a new entry for each subdirectory. FXServer expands each manifest entry independently, so overlapping entries can execute a file twice. `tests/manifest_spec.lua` checks coverage, duplicate paths, and load-time global ordering.
 
-Dependency descriptors do not reorder manifest globs; plugin dependencies determine lifecycle and migration order.
+Plugin dependency descriptors do not reorder manifest globs. They determine plugin lifecycle order; plugin migrations use their own name-based ordering described below.
 
 ## Registries and migrations
 
-Lua cannot enumerate resource directories, so `obelisk registry:generate` scans `modules/` and `plugins/` and writes sorted `registry.json` files. Bootstrap requires both registries, validates plugin descriptors, and uses the entries to choose migration and lifecycle order. Script loading is controlled by manifest globs, not by registries: a registry entry does not enable or disable a package's scripts. A package can therefore have matching files that load even when it is absent from a registry, but it will not receive migrations or lifecycle callbacks.
+Lua cannot enumerate resource directories, so `obelisk registry:generate` scans `modules/` and `plugins/` and writes sorted `registry.json` files. Bootstrap requires both registries, validates plugin descriptors, and uses them to select migration packages and lifecycle participants. Script loading is controlled by manifest globs, not registries: a registry entry does not enable or disable a package's scripts. A package can therefore have matching files that load even when it is absent from a registry, but it will not receive migrations or lifecycle callbacks.
 
 Run the generator after adding or removing a module/plugin directory and before starting the server. In the Docker setup, run it on the host from the framework repository because that mount is read-only inside FXServer.
 
-Migrations run in this order: core, modules in registry order, then plugins in dependency-first order from their descriptors. A migration failure aborts the remaining bootstrap work. The current bootstrap explicitly runs the core `DefaultActionsSeeder`; it does not automatically discover module or plugin seeder files. If you scaffold a module/plugin seeder, wire it into your own startup code or a lifecycle callback after the database is ready.
+Migrations run core first, then modules in registry order, then plugin migrations merged globally by migration name. Equal plugin migration names use plugin package order, then their listed order within that package. Each plugin's migration names must be lexically sorted; an unsorted package list fails bootstrap. This migration order is separate from dependency-first plugin lifecycle order. A migration failure aborts the remaining bootstrap work. The current bootstrap explicitly runs the core `DefaultActionsSeeder`; it does not automatically discover module or plugin seeder files. If you scaffold a module/plugin seeder, wire it into your own startup code or a lifecycle callback after the database is ready.
 
 ## Plugin dependencies
 
@@ -43,7 +43,7 @@ Each plugin can include a `plugin.json` descriptor. The `make:plugin` generator 
 }
 ```
 
-Bootstrap verifies the descriptor name, checks hard module and plugin dependencies against the generated registries, and rejects plugin dependency cycles. It resolves hard and installed optional plugin dependencies in dependency-first order; modules remain in registry order. A missing optional plugin is skipped. `frameworkMajor`, when present, must match the core major version. A missing descriptor is treated as a legacy plugin with no dependencies. The format accepts `optionalDependencies.modules`, but that field is not used for validation or ordering.
+Bootstrap verifies the descriptor name, checks hard module and plugin dependencies against the generated registries, and rejects plugin dependency cycles. It resolves hard and installed optional plugin dependencies in dependency-first order for lifecycle callbacks; modules remain in registry order. A missing optional plugin is skipped. `frameworkMajor`, when present, must match the core major version. A missing descriptor is treated as a legacy plugin with no dependencies. The format accepts `optionalDependencies.modules`, but that field is not used for validation or ordering.
 
 These dependencies are framework package metadata, not Cfx resource dependencies. They do not affect script glob evaluation. A matching module/plugin file can load even when its package is absent from a registry; that package then has no migration, descriptor validation, or lifecycle participation. Regenerate and deploy both registry files whenever a package directory is added or removed.
 
@@ -72,7 +72,7 @@ The callback signature is `(context, name, kind)`; context contains ordered `mod
 
 ## Plugin descriptors
 
-`obelisk make:plugin` creates a `plugin.json` descriptor. The CLI derives `frameworkMajor` from the root `fxmanifest.lua`. Hard dependencies must name installed modules or plugins; missing optional dependencies are allowed. Installed plugin dependencies are checked for cycles and returned in dependency-first order. Existing plugins without a descriptor remain loadable.
+`obelisk make:plugin` creates a `plugin.json` descriptor. The CLI derives `frameworkMajor` from the root `fxmanifest.lua`. Hard dependencies must name installed modules or plugins; missing optional dependencies are allowed. Installed plugin dependencies are checked for cycles and resolved in dependency-first order for lifecycle callbacks. Migration tasks use global plugin migration-name order. Existing plugins without a descriptor remain loadable.
 
 ```json
 {

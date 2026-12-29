@@ -49,7 +49,7 @@ npm run cli -- registry:generate
 
 The generator writes sorted module/plugin registries. Docker mounts can be read-only, so generate the registry on the host before restarting FXServer.
 
-Add migration names to the plugin's `server/migrations.json`. Bootstrap runs core migrations, module migrations, then plugin migrations. A migration failure stops bootstrap before the ready banner. Migration source files are loaded by `MigrationService`, not by a manifest glob.
+Add migration names to the plugin's `server/migrations.json`. `MigrationService` runs core migrations first, then module migrations in registry order, then plugin migrations sorted globally by migration name. Equal names use plugin package order, then listed order. Keep each plugin's migration names lexically sorted; an unsorted list fails bootstrap. A migration failure stops bootstrap before the ready banner. Migration source files are loaded by `MigrationService`, not by a manifest glob.
 
 Files under `server/seeders/` are manifest-loaded Lua chunks, but the core bootstrap does not automatically discover plugin seeders. Call the seeder from your plugin startup code after the database is ready, and make that startup safe to repeat. Plugin boot chunks may load before database initialization completes.
 
