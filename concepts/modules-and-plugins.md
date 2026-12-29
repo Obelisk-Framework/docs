@@ -70,6 +70,36 @@ LifecycleService.register('plugin', 'my_plugin', {
 
 The callback signature is `(context, name, kind)`; context contains ordered `modules` and `plugins` arrays. `register` runs before schema creation/migrations, `boot` after migrations and database readiness, and `start` after the scheduler and weather services start. `stop` runs once in reverse lifecycle order when core stops. Modules use registry order; plugins use dependency-first order from `plugin.json`. An error or explicit `false` from a startup callback fails framework readiness. Registration closes after the register phase completes. Only packages listed in the registries receive lifecycle callbacks.
 
+## Plugin descriptors
+
+`obelisk make:plugin` creates a `plugin.json` descriptor. The CLI derives `frameworkMajor` from the root `fxmanifest.lua`. Hard dependencies must name installed modules or plugins; missing optional dependencies are allowed. Installed plugin dependencies are checked for cycles and returned in dependency-first order. Existing plugins without a descriptor remain loadable.
+
+```json
+{
+  "name": "ExamplePlugin",
+  "frameworkMajor": 1,
+  "dependencies": { "modules": ["oblsk_items"], "plugins": [] },
+  "optionalDependencies": { "modules": [], "plugins": ["oblsk_garage"] }
+}
+```
+
+Core does not require `oblsk_items` to start. A plugin that needs it should declare the module in `dependencies.modules`; `oblsk_items` gathers plugin binding requirements during its register phase and checks assigned bindings after migrations.
+
+## Lifecycle callbacks
+
+Server modules and plugins can register ordered callbacks with `LifecycleService.register(kind, name, hooks)`. `register` callbacks run before migrations, `boot` after the database becomes ready, and `start` after core scheduler and weather startup. `stop` callbacks run in reverse module/plugin dependency order.
+
+```lua
+LifecycleService.register('plugin', 'ExamplePlugin', {
+    register = function(context) end,
+    boot = function(context) end,
+    start = function(context) end,
+    stop = function(context) end,
+})
+```
+
+Each callback receives a shared context with the ordered module and plugin names, followed by its own component name and kind. These hooks are separate from `Obelisk.ready(callback)`, which notifies application code after startup completes. The lifecycle service does not discover and call service `initialize()` methods. A startup callback that throws or returns `false, reason` fails framework startup and rejects new connections.
+
 ## Vue routes
 
 Module and plugin UIs are bundled into core's single Vue build. The router eagerly imports each `modules/*/web/routes.js` and `plugins/*/web/routes.js`; each file must export a default array of Vue Router route records. FXServer serves the compiled bundle through core's `ui_page` and `files` entries.

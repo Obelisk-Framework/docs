@@ -92,7 +92,7 @@ Do not use the implicit global `source` as a long-lived value across asynchronou
 
 ## A database transaction returns `unsupported`
 
-`Database.transaction` requires the native transaction adapter in `oblsk_connector`. It does not emulate transactions through separate pooled queries. Check the active connector resource and its exported `transactionSync` function. Do not automatically retry when a native transaction call throws or returns an unknown outcome; the database may already have committed.
+`Database.transaction` requires the selected connector to expose a native `transactionSync` adapter. Check the active resource (`db_connector` explicitly selects one; otherwise the framework checks its built-in order) and confirm the export is available. `mysql-async` has no transaction adapter. Only `oblsk_connector` supports `expectedAffectedRows`; guarded batches on other adapters are rejected before dispatch. The former pooled-query fallback was removed. Do not automatically retry when a transaction call throws or returns an ambiguous outcome; the database may already have committed.
 
 ## A scheduled action never fires
 

@@ -12,14 +12,14 @@ The connection and dialect layer. Global table `Database`, with fields `Database
 
 **`Database.init()`**
 Sync. Returns `boolean` (the resulting `Database.ready`).
-Reads the `mysql_connection_string` and `db_driver` convars (`db_debug` sets `Database.debug`), merges the connection string's fields into `Database.config`, resolves `Database.dialect` via `Dialects.resolve(driver)`, and detects the active connector resource.
-Fails fast (prints a fatal banner, returns `false`) if no supported connector is running, or if `db_driver` is `"postgres"` while the detected connector isn't `oblsk_connector` (the only connector here that speaks Postgres).
+Reads the `mysql_connection_string`, `db_driver`, `db_connector`, and `db_debug` convars, merges the connection string's fields into `Database.config`, resolves `Database.dialect` via `Dialects.resolve(driver)`, and detects the active connector resource.
+If `db_connector` is set, it selects only that started resource; an unavailable explicit choice fails startup instead of falling back to another connector. With no explicit choice, it selects the first started connector in the order documented by `Database.detectConnector()`. Fails fast if no connector is running, or if `db_driver` is `"postgres"` while the selected connector isn't `oblsk_connector` (the only connector here that speaks Postgres).
 
 **`Database.isReady()`**
 Sync. Returns `boolean`, `Database.ready`.
 
 **`Database.detectConnector()`**
-Sync. Returns `string | nil`. Checks `oblsk_connector`, `oxmysql`, `ghmattimysql`, `mysql-async` in that order via `GetResourceState`, returning the first one that's `started`, or `nil` if none are.
+Sync. Returns `string | nil`. If the `db_connector` convar names a resource, returns that resource only when it is `started`; otherwise returns `nil` and does not select another connector. With no explicit choice, checks `oblsk_connector`, `oxmysql`, `ghmattimysql`, then `mysql-async` and returns the first started resource, or `nil` if none are.
 
 **`Database.parseConnectionString(connectionString)`**
 Sync. Returns a `table` with `driver`, `user`, `password`, `host`, `port`, `database`, parsed from a `scheme://user:password@host:port/database` string. Defaults the port to `3306` for `mysql` and `5432` for `postgres` if omitted. Note that `Database.init()` deliberately ignores this table's `driver` field; only the `db_driver` convar ever sets the active dialect, so the connection string's scheme and `db_driver` can never silently disagree.
@@ -68,7 +68,7 @@ Sync. Returns `table`. The dispatcher every other query method routes through: c
 Sync. Returns a `table` with an empty `queries` list and a chainable `tx:add(query, params, options)` method. `options.expectedAffectedRows` can require an exact count for a guarded statement.
 
 **`Database.transaction(callback)`**
-Sync. Returns `success, outcome`. The callback queues statements on `tx`; it cannot inspect statement results. If the callback errors, no statements are dispatched and the result is `false, 'not_started'`. An empty transaction returns `true, 'committed'`. Otherwise, `oblsk_connector` must provide its native atomic `transactionSync` export. Other connectors return `false, 'unsupported'`; there is no pooled-query fallback.
+Sync. Returns `success, outcome`. The callback queues statements on `tx`; it cannot inspect statement results. If the callback errors, no statements are dispatched and the result is `false, 'not_started'`. An empty transaction returns `true, 'committed'`. Non-empty transactions require the selected resource's native atomic `transactionSync` export. `oblsk_connector`, `oxmysql`, and `ghmattimysql` have built-in adapters; `mysql-async` does not. A compatible third-party resource can be selected with `db_connector` and must implement the connector contract below. There is no pooled-query fallback.
 
 ```lua
 -- Example assumes an illustrative accounts(id, balance) table.
@@ -82,13 +82,20 @@ local ok, outcome = Database.transaction(function(tx)
 end)
 ```
 
-The second return value is `committed`, `rolled_back`, `not_started`, or `unsupported`. A connector exception or an indeterminate response throws an explicit outcome-unknown error; do not retry automatically because the database may have committed.
+This example uses row-count guards and therefore requires `oblsk_connector`.
+
+The built-in adapters pass `{ query, values, expectedAffectedRows? }` to `oblsk_connector`, `{ query, values }` to `oxmysql`, and `{ query, parameters }` to `ghmattimysql`.
+
+The second return value is `committed`, `rolled_back`, `not_started`, or `unsupported`. `oblsk_connector` can enforce `expectedAffectedRows`. The built-in `oxmysql` and `ghmattimysql` adapters accept unguarded batches; a batch with `expectedAffectedRows` is rejected as `unsupported` before dispatch. Third-party connectors also reject guarded batches. A connector exception, an ambiguous `false` result, or any indeterminate response throws an outcome-unknown error; do not retry automatically because the database may have committed. Boolean-only adapters treat `true` as committed and cannot report a confirmed rollback.
+
+A third-party resource selected through `db_connector` must provide `executeSync(query, params)` and an atomic `transactionSync` export. Its transaction export receives an array of `{ query, values }` statements and must return `true` for a confirmed commit, or `false` with a definitive `rolled_back`, `not_started`, or `unsupported` outcome. An ambiguous result is an error. Custom connectors do not currently support `expectedAffectedRows`, and this adapter contract is MySQL-only; PostgreSQL still requires `oblsk_connector`.
+
+The framework never emulates the transaction with separate pooled queries.
 
 **`Database.commitTransaction(queries)`**
-Sync. Sends the queued statements to `oblsk_connector:transactionSync` and returns `success, outcome`. It returns `false, 'unsupported'` for other connectors or if the export is unavailable. If the native call throws or returns no definitive outcome, it throws an outcome-unknown error without replaying any statement.
+Sync. Lower-level form of `Database.transaction`: sends queued statements to the selected connector's native `transactionSync` export and returns `success, outcome`. It applies the same connector and `expectedAffectedRows` limits as `Database.transaction`. Prefer the callback wrapper for new code. If the native call throws or returns no definitive outcome, it throws an outcome-unknown error without replaying any statement.
 
-**`Database.commitTransactionFallback(queries)`**
-Compatibility stub only. Always returns `false, 'unsupported'`; it does not issue statements. A transaction cannot safely be emulated by sending `START TRANSACTION`, writes, and `COMMIT` through separate pooled queries.
+The former pooled-query fallback was removed. Use `Database.transaction` for atomic writes; do not send `START TRANSACTION`, writes, and `COMMIT` as separate pooled queries.
 
 ### Utilities
 

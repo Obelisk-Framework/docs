@@ -1,6 +1,6 @@
 # Services
 
-Services are Lua tables exposed as globals. The root `fxmanifest.lua` loads core files first, then module and plugin server scripts, and runs server bootstrap after package scripts have loaded. `LifecycleService` calls explicitly registered module/plugin callbacks in startup order and reverse order on shutdown. It does not discover arbitrary service `initialize()` or `shutdown()` methods; services that need player cleanup can register their own `playerDropped` handler.
+Services are Lua tables exposed as globals. Core files are listed explicitly in `fxmanifest.lua` in dependency order; the root manifest loads them before module and plugin server scripts, then runs server bootstrap after those package scripts have loaded. Each loaded file runs its top-level code, and modules/plugins can also register ordered callbacks with `LifecycleService`, which runs explicit callbacks in startup order and reverse order on shutdown. It does not discover or call arbitrary service `initialize()` or `shutdown()` methods. Services that need player cleanup register their own `playerDropped` handler.
 
 This shared-resource layout lets code call core services directly. It also makes load order part of the interface, so a new core dependency or script location outside the module/plugin globs must be reflected in the manifest and its load-order checks.
 

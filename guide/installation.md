@@ -58,7 +58,7 @@ npm ci --prefix core
 npm ci --prefix oblsk_connector
 ~~~
 
-The published infrastructure setup described here uses a host checkout named `core` and mounts it into FXServer as the `core` resource. The Compose configuration included with this source tree mounts `./framework` instead. Both layouts must mount the repository containing `fxmanifest.lua`, `core/`, `modules/`, and `plugins/` at the FXServer resource path named `core`. The outer source wrapper's `core/` directory is not the framework resource root.
+The framework clone is the `core/` directory in this infrastructure checkout. It contains `fxmanifest.lua` plus the framework's `core/`, `modules/`, and `plugins/` directories. Compose mounts that repository root as the FXServer resource named `core`; keep the clone at `./core` unless you also change the Compose volume path.
 
 ### 2. Build the registry and NUI
 

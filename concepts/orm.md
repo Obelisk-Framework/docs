@@ -7,7 +7,7 @@ Obelisk ships a small Laravel/Eloquent-inspired ORM, implemented entirely in Lua
 - `Schema` (with `Blueprint`) — table creation/migration helpers.
 - `BaseModel` — an Active Record base class that models extend.
 
-There is no in-memory fallback: `Database.init()` fails fast if no connector resource (`oblsk_connector`, `oxmysql`, `ghmattimysql`, or `mysql-async`) is running.
+There is no in-memory fallback: `Database.init()` fails fast if no connector resource (`oblsk_connector`, `oxmysql`, `ghmattimysql`, or `mysql-async`) is running. Set `db_connector` to select one started resource explicitly; otherwise the framework picks the first started resource in its built-in order.
 
 ## Models
 
@@ -85,6 +85,16 @@ Inventory:createAsync({ owner = charId, item = 'water', count = 1 }, function(it
 -- Delete
 item:delete()                                      -- sync
 item:deleteAsync(function(ok) ... end)            -- async
+```
+
+Use `Database.runAsync()` to schedule another synchronous operation, such as a custom query:
+
+```lua
+Database.runAsync(function()
+    return Inventory:where('owner', charId):count()
+end, function(matches)
+    print(('Inventories for owner: %d'):format(matches))
+end)
 ```
 
 `save`/`saveAsync` decide insert vs. update from `instance.exists`: a freshly-`new`'d instance inserts (and then has its primary key set from the insert id), while an instance loaded via `find`/`get`/`create` updates in place.
@@ -213,7 +223,7 @@ Other `Schema` statics: `Schema.drop(tableName)`, `Schema.hasTable(tableName)`, 
 
 ## Transactions
 
-`Database.transaction(callback)` queues raw SQL statements and submits them as one native transaction. The callback receives `tx`; each `tx:add(query, params, options)` appends a statement. It cannot branch on per-statement results. `options.expectedAffectedRows` can make the connector roll the transaction back unless a statement changes the exact expected number of rows. This example assumes an illustrative `accounts(id, balance)` table.
+`Database.transaction(callback)` queues raw SQL statements and submits them as one native transaction. The callback receives `tx`; each `tx:add(query, params, options)` appends a statement. It cannot branch on per-statement results. `oblsk_connector` enforces `options.expectedAffectedRows` by rolling back unless a statement changes the exact expected number of rows. Other adapters reject guarded batches before dispatch. Because this example uses row-count guards, it requires `oblsk_connector`. It assumes an illustrative `accounts(id, balance)` table.
 
 ```lua
 local ok, outcome = Database.transaction(function(tx)
@@ -226,7 +236,13 @@ local ok, outcome = Database.transaction(function(tx)
 end)
 ```
 
-Transactions currently require the `oblsk_connector` resource and its `transactionSync` export. `oxmysql`, `ghmattimysql`, and `mysql-async` can serve ordinary MySQL queries, but `Database.transaction` returns `false, 'unsupported'` with those connectors; there is no non-atomic fallback. A callback error returns `false, 'not_started'`; a confirmed database rollback returns `false, 'rolled_back'`; success returns `true, 'committed'`. If the connector cannot say whether a transaction committed, the call throws an outcome-unknown error. Do not retry that call automatically.
+Non-empty transactions use the selected resource's native `transactionSync` export; the ORM never emulates a transaction with separate pooled queries. By default the framework selects the first started connector in this order: `oblsk_connector`, `oxmysql`, `ghmattimysql`, `mysql-async`. Set `db_connector` to name one started resource explicitly; an unavailable explicit choice fails startup instead of falling back.
+
+`oblsk_connector`, `oxmysql`, and `ghmattimysql` have built-in transaction adapters. `mysql-async` can serve ordinary MySQL queries but has no native transaction adapter, so `Database.transaction` returns `false, 'unsupported'` when it is selected.
+
+Only `oblsk_connector` enforces `options.expectedAffectedRows`; `oxmysql`, `ghmattimysql`, and third-party connectors reject guarded batches as `unsupported` before dispatch. A compatible third-party connector selected with `db_connector` must implement `executeSync(query, params)` and an atomic `transactionSync` export receiving `{ query, values }` statements. This custom adapter contract is MySQL-only; PostgreSQL still requires `oblsk_connector`.
+
+A callback error returns `false, 'not_started'`; a confirmed rollback returns `false, 'rolled_back'`; success returns `true, 'committed'`. Boolean-only adapters treat `true` as committed; `false`, a thrown call, or another ambiguous result throws an outcome-unknown error. Do not retry that call automatically because the database may already have committed. The former pooled-query fallback was removed; use `Database.transaction`.
 
 Migrations live under a module or plugin's `server/migrations/` directory — this is the exact path the CLI's `make:module` generator writes to when the "Database Migration" feature is selected (see [Quick Start](/guide/quick-start)).
 

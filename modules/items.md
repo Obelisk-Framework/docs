@@ -12,6 +12,7 @@ An item catalog (`base_items`) and per-instance inventory items (`items`), plus 
 | `description` | text | nullable |
 | `icon` | string | nullable |
 | `weight` | float | default `0` |
+| `base_item_category_id` | integer FK | nullable, links to `base_item_categories` |
 | `is_takeable` / `is_giveable` / `is_dropable` | boolean | default `1` |
 | `is_container` / `is_useable` / `is_stackable` | boolean | default `0` |
 | `step` | float | nullable, see [Depletion](#depletion) |
@@ -19,6 +20,7 @@ An item catalog (`base_items`) and per-instance inventory items (`items`), plus 
 | `max_stack_amount` | integer | nullable, only meaningful when `is_stackable` |
 | `data` | json | template data, copied into each `Item.data` at creation |
 | `actions` | json | the use pipeline, see [Use pipeline](#use-pipeline) |
+| `is_kept_after_respawn` | boolean | default `0`, a metadata flag for integrations |
 
 `items` is a single owned instance (or stack) of a `base_item`:
 
@@ -34,7 +36,9 @@ An item catalog (`base_items`) and per-instance inventory items (`items`), plus 
 
 `BaseItem` (`server/models/BaseItem.lua`) and `Item` (`server/models/Item.lua`), both `BaseModel:extend(...)`. `Item.casts = { data = 'json' }`, `BaseItem.casts = { data = 'json', actions = 'json' }`.
 
-- **`Item:getWeight()`**: flat `baseItem.weight` unless `step_key` is set, in which case it scales by `data[step_key] / baseItem.data[step_key]` (see [Depletion](#depletion)). Assumes `self.baseItem` is already assigned directly; `:loadSync('baseItemRelation')` populates `self.relations.baseItemRelation`, not `self.baseItem`, so it does not satisfy this on its own.
+- **`BaseItem:category()`**: belongs to `BaseItemCategory` through `base_item_category_id`.
+- **`Item:baseItemRelation()`**: belongs to `BaseItem` through `base_item_id`.
+- **`Item:getWeight()`**: flat `baseItem.weight` unless `step_key` is set, in which case it scales by `data[step_key] / baseItem.data[step_key]` (see [Depletion](#depletion)). Assumes `self.baseItem` is already assigned directly; `:load('baseItemRelation')` populates `self.relations.baseItemRelation`, not `self.baseItem`, so it does not satisfy this on its own.
 - **`Item.isStackableWith(a, b)`**: `true` only when both instances share `base_item_id`, `owner_type`, `owner_id`, and byte-identical `data` (compared via `json.encode`). A partially-depleted item never merges with a full one. Doesn't check `is_stackable`/`max_stack_amount` itself, both need the `BaseItem`, not just the two `Item` instances.
 
 ## Stacking
