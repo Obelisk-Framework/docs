@@ -22,7 +22,7 @@ The names above describe source directories and resource responsibilities. At ru
 
 ## Runtime startup and readiness
 
-The server `core` resource runs a bootstrap after its Lua scripts load. With the framework startup PR stack below, bootstrap validates the module/plugin registries and plugin descriptors, initializes the configured database connector, runs migrations and seeders, then starts core services. Start the configured database resource before `core`; when using `oblsk_connector`, make sure its Node.js sidecar reports ready too. Startup fails if no supported connector is available.
+The server `core` resource runs bootstrap after its Lua scripts load. Bootstrap initializes the configured database connector, validates the required module and plugin registries and plugin descriptors, runs lifecycle registration, creates schema, and applies migrations. After migrations, it runs lifecycle boot callbacks and starts core services; lifecycle start callbacks run after scheduler and weather startup. Start the configured database resource before `core`; when using `oblsk_connector`, make sure its Node.js sidecar reports ready too. Startup fails if no supported connector is available.
 
 Use `Obelisk.ready` when server or client code needs to wait for startup:
 
@@ -38,8 +38,6 @@ end)
 ```
 
 On the server, `ready` means the complete server bootstrap succeeded. On the client, it means that client's local bootstrap finished; it does not report server readiness. `Obelisk.isReady()` remains false while startup is pending and after failure, so use the callback's first argument to tell failure from work still in progress. Server connections are held until startup settles and rejected if bootstrap fails. Readiness settles once per resource start; restart the resource to retry a failed startup.
-
-> **Framework version note:** This page describes APIs from framework PRs [#39](https://github.com/Obelisk-Framework/framework/pull/39), [#40](https://github.com/Obelisk-Framework/framework/pull/40), [#43](https://github.com/Obelisk-Framework/framework/pull/43), [#44](https://github.com/Obelisk-Framework/framework/pull/44), and [#45](https://github.com/Obelisk-Framework/framework/pull/45). The readiness/lifecycle stack is #39 → #40 → #44 → #45; action outcomes and hook timeouts in #43 are independent. Use a framework revision containing the relevant merged changes before calling these APIs.
 
 ## Next steps
 

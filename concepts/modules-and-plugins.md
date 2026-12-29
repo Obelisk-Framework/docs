@@ -5,36 +5,34 @@ Obelisk groups feature code into `modules/` and `plugins/` inside the framework 
 - `modules/` holds first-party framework features.
 - `plugins/` holds project-specific or third-party features.
 
-Both can define Lua models, services, actions, migrations, and Vue routes. Plugin files also have a server `policies/` manifest tier; modules currently have no such tier, so generated module policy files are not loaded automatically. They share the `core` resource's Lua runtime and globals, so service dependencies and initialization order are conventions enforced by the root manifest and its load-path checks.
+Both can define Lua models, services, actions, migrations, policies, and Vue routes. They share the `core` resource's Lua runtime and globals. The root manifest loads package scripts before bootstrap, while `LifecycleService` provides ordered module and plugin startup callbacks.
 
 ## Runtime layout
 
-The framework repository is mounted as one FXServer resource named `core`. Its root `fxmanifest.lua` explicitly loads core scripts, then loads module and plugin scripts through tiered globs. Modules and plugins do not start as separate FXServer resources; only genuinely separate resources such as `oblsk_connector` have their own `fxmanifest.lua` and `ensure` line.
+The framework repository is mounted as one FXServer resource named `core`. Its root `fxmanifest.lua` loads core scripts, then module and plugin scripts through recursive globs. Modules and plugins do not start as separate FXServer resources; only genuinely separate resources such as `oblsk_connector` have their own `fxmanifest.lua` and `ensure` line.
 
 The server load order is approximately:
 
 1. ORM dialects, database, query builder, schema, and models.
-2. Core configuration, storage, services, policies, traits, and server bootstrap.
-3. Module files in manifest tiers: models, adapters, services, actions, commands, then top-level server Lua files.
-4. Plugin files in manifest tiers: models, extensions, services, policies, actions, commands, config, seeders, then top-level server Lua files.
+2. Core services, configuration, models, policies, and traits.
+3. Module server scripts, then plugin server scripts.
+4. Core server bootstrap, after module and plugin scripts have loaded.
 
-Client and shared code also have explicit tiered entries. FXServer expands each manifest entry independently, so overlapping entries can execute a file twice. `tests/manifest_spec.lua` checks coverage, duplicate paths, and load-time global ordering. When adding a new script subdirectory, update the root manifest and run the manifest check; files under an unlisted tier will not load.
+Client and shared code have separate entries. Module and plugin client scripts load before client bootstrap. The manifest uses recursive module and plugin globs; files under these paths load without a new entry for each subdirectory. FXServer expands each manifest entry independently, so overlapping entries can execute a file twice. `tests/manifest_spec.lua` checks coverage, duplicate paths, and load-time global ordering.
 
-The current server manifest does not have `modules/*/server/interactions/` or `plugins/*/server/interactions/` tiers. The current `make:interaction` command writes there, so that generated file is not loaded unless you add a matching manifest entry or move its registration into a loaded server file. The module server manifest also has no `policies/` tier; plugin policies do have one.
-
-Framework PR #44 moves module/plugin server and client globs before their respective bootstrap scripts; PR #45 adds lifecycle callbacks on top of that load order. These changes require framework PRs #39 and #40 first. Dependency descriptors do not reorder the globs themselves; the lifecycle phase order described below is where plugin dependencies are applied.
+Dependency descriptors do not reorder manifest globs; plugin dependencies determine lifecycle and migration order.
 
 ## Registries and migrations
 
-Lua cannot enumerate resource directories, so `obelisk registry:generate` scans `modules/` and `plugins/` and writes sorted `registry.json` files. Bootstrap reads these registries to run each listed module's and plugin's `server/migrations.json` entries. Script loading is controlled by the manifest globs, not by the registries: a registry entry does not enable or disable a plugin's scripts. With framework PR #44, the plugin registry also determines which plugin descriptors bootstrap validates. With PR #45, both registry files are required at startup, and their entries determine which components receive lifecycle callbacks.
+Lua cannot enumerate resource directories, so `obelisk registry:generate` scans `modules/` and `plugins/` and writes sorted `registry.json` files. Bootstrap requires both registries, validates plugin descriptors, and uses the entries to choose migration and lifecycle order. Script loading is controlled by manifest globs, not by registries: a registry entry does not enable or disable a package's scripts. A package can therefore have matching files that load even when it is absent from a registry, but it will not receive migrations or lifecycle callbacks.
 
 Run the generator after adding or removing a module/plugin directory and before starting the server. In the Docker setup, run it on the host from the framework repository because that mount is read-only inside FXServer.
 
-On framework main, migrations run in this order: core, modules in registry order, then plugins in registry order. With PR #44, plugin migrations use the dependency-first order resolved from descriptors. A migration failure aborts the remaining bootstrap work. The current bootstrap explicitly runs the core `DefaultActionsSeeder`; it does not automatically discover module or plugin seeder files. If you scaffold a module/plugin seeder, wire it into your own startup code or the appropriate bootstrap path.
+Migrations run in this order: core, modules in registry order, then plugins in dependency-first order from their descriptors. A migration failure aborts the remaining bootstrap work. The current bootstrap explicitly runs the core `DefaultActionsSeeder`; it does not automatically discover module or plugin seeder files. If you scaffold a module/plugin seeder, wire it into your own startup code or a lifecycle callback after the database is ready.
 
 ## Plugin dependencies
 
-Framework PR #44 adds `plugin.json` descriptors. The current `make:plugin` generator writes this shape in the plugin directory:
+Each plugin can include a `plugin.json` descriptor. The `make:plugin` generator writes this shape in the plugin directory:
 
 ```json
 {
@@ -45,13 +43,13 @@ Framework PR #44 adds `plugin.json` descriptors. The current `make:plugin` gener
 }
 ```
 
-With PR #44, bootstrap verifies the descriptor name, checks hard module/plugin dependencies against the generated registries, and rejects plugin dependency cycles. It resolves hard and installed optional plugin dependencies in dependency-first order; modules remain in registry order. A missing optional plugin is skipped. `frameworkMajor`, when present, must match the core major version. A missing descriptor is treated as a legacy plugin with no dependencies. The format accepts `optionalDependencies.modules`, but this version does not use that field for validation or ordering.
+Bootstrap verifies the descriptor name, checks hard module and plugin dependencies against the generated registries, and rejects plugin dependency cycles. It resolves hard and installed optional plugin dependencies in dependency-first order; modules remain in registry order. A missing optional plugin is skipped. `frameworkMajor`, when present, must match the core major version. A missing descriptor is treated as a legacy plugin with no dependencies. The format accepts `optionalDependencies.modules`, but that field is not used for validation or ordering.
 
 These dependencies are framework package metadata, not Cfx resource dependencies. They do not affect script glob evaluation. A matching module/plugin file can load even when its package is absent from a registry; that package then has no migration, descriptor validation, or lifecycle participation. Regenerate and deploy both registry files whenever a package directory is added or removed.
 
 ## Module and plugin lifecycle
 
-Framework PR #45 adds `LifecycleService` for ordered server startup and shutdown. The API is available only with the prerequisite stack (#39, #40, #44, then #45). Register callbacks at script load, and match the name to the module/plugin directory and registry entry:
+`LifecycleService` coordinates ordered server startup and shutdown for registered modules and plugins. Register callbacks at script load, and match the name to the module/plugin directory and registry entry:
 
 ```lua
 LifecycleService.register('plugin', 'my_plugin', {
@@ -80,4 +78,4 @@ The current `make:plugin` Vue option creates a component and a package file, but
 
 ## Scaffolding
 
-The CLI creates directories and starter files, but some choices are incomplete or produce files that need manual wiring. Check the [CLI reference](/cli/index) before treating generated output as load-ready. In particular, current action/policy templates use a raw `source` argument even though the runtime passes a `Player` object, and `make:interaction` writes into an unlisted manifest tier. Core does not discover and call arbitrary service `initialize()` methods; with PR #45, call the code you need from an explicitly registered lifecycle callback.
+The CLI creates directories and starter files, but some choices are incomplete or produce files that need manual wiring. Check the [CLI reference](/cli/index) before treating generated output as load-ready. In particular, current action/policy templates use a raw `source` argument even though the runtime passes a `Player` object. Core does not discover and call arbitrary service `initialize()` methods; call the code you need from an explicitly registered lifecycle callback.

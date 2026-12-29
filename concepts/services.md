@@ -1,8 +1,8 @@
 # Services
 
-Services are Lua tables exposed as globals. On framework main, core files are listed explicitly in `fxmanifest.lua` in dependency order, then module and plugin files load after the core bootstrap. That runtime has no plugin `initialize`/`shutdown` manager: a loaded file runs its top-level code, and services that need player cleanup register their own `playerDropped` handler. Framework PR #45 adds ordered module/plugin lifecycle callbacks, with startup prerequisites described in the [version note](/guide/introduction#runtime-startup-and-readiness).
+Services are Lua tables exposed as globals. The root `fxmanifest.lua` loads core files first, then module and plugin server scripts, and runs server bootstrap after package scripts have loaded. `LifecycleService` calls explicitly registered module/plugin callbacks in startup order and reverse order on shutdown. It does not discover arbitrary service `initialize()` or `shutdown()` methods; services that need player cleanup can register their own `playerDropped` handler.
 
-This shared-resource layout lets code call core services directly. It also makes load order part of the interface, so a new core dependency or module/plugin script tier must be reflected in the manifest and its load-order checks.
+This shared-resource layout lets code call core services directly. It also makes load order part of the interface, so a new core dependency or script location outside the module/plugin globs must be reflected in the manifest and its load-order checks.
 
 ## Event naming
 
@@ -70,7 +70,7 @@ Each callback can be synchronous or asynchronous:
 - **Synchronous**: return a plain value directly. It's collected into `results` as-is.
 - **Asynchronous**: return a `function(cb)`. `runHook` calls it and waits for `cb(result)` before moving to the next callback (or calling `finalCallback` if it was the last one). This is how a hook can, for example, run its own database query before contributing a result.
 
-On framework main, callback errors are printed and the chain continues. Framework PR #43 adds a five-second timeout for asynchronous callbacks, logs errors/timeouts as `false` results, and ignores duplicate completion. It starts the async callback in a Citizen thread so a yielding starter cannot block the timeout.
+In the current runtime, callback errors are printed and the chain continues. Asynchronous callbacks have no timeout, and an error in a callback starter is not caught by the hook runner. A planned asynchronous hook update adds a five-second timeout, reports errors and timeouts as `false` results, ignores duplicate completion, and starts the callback in a Citizen thread so a yielding starter cannot block the timeout. That update is not available in the current framework release.
 
 ```lua
 Hooks.registerHook('interaction:use', function(player, interaction)
@@ -89,14 +89,14 @@ end)
 
 Hooks the built-in services already run, that a plugin/module can register against without modifying core:
 
-- **`action:before:<actionId>`** / **`action:after:<actionId>`**: `ActionService.execute` checks attached action policies first, then runs before hooks, the handler, and after hooks. A before-hook result of `false` vetoes the handler. Hook arguments are `(player, data)`. With PR #43, before-hook errors/timeouts also veto; after-hook errors/timeouts do not undo a handler that succeeded.
-- **`interaction:use`**: the behavior changes with PR #43. On framework main, `InteractionService.use` emits this after dispatching the associated action, even if that action reports a denial or handler error. With PR #43, it emits only after a configured action succeeds; it still emits after policy passes when no action is configured. The callback receives `(player, interaction)`.
+- **`action:before:<actionId>`** / **`action:after:<actionId>`**: `ActionService.execute` checks attached action policies first, then runs before hooks, the handler, and after hooks. A before-hook result of `false` vetoes the handler. Hook arguments are `(player, data)`. The planned async hook update makes before-hook errors/timeouts veto the action; after-hook errors/timeouts do not undo a handler that succeeded. These outcome rules are not available in the current framework release.
+- **`interaction:use`**: the current `InteractionService.use` emits this after dispatching a configured action, even when that action reports a denial or handler error. The planned async action update emits it only after a configured action succeeds; an interaction without an action still emits it after policy checks pass. The callback receives `(player, interaction)`.
 - **`notification:sent`**: `NotificationService.notify` runs this for the target `Player` and notification payload.
 - **`death:handle`**: `DeathService:handlePlayerDeath(player)` runs this hook and skips its default heal if a callback returns a truthy result. The current code defines this method, but no core event handler calls it automatically; a caller must invoke it.
 
 ## LifecycleService
 
-`LifecycleService` is introduced by framework PR #45 and is available only when its prerequisite stack (#39, #40, and #44) is present. On framework main, module/plugin files load after core bootstrap and do not have lifecycle callbacks. PR #44 moves module/plugin server scripts before server bootstrap, allowing those files to register callbacks that PR #45 invokes in dependency order.
+`LifecycleService` provides ordered server startup and shutdown callbacks for registered modules and plugins. Package server scripts load before server bootstrap, so they can register callbacks before bootstrap begins.
 
 Call `LifecycleService.register(kind, name, callbacks)` from a module/plugin server script. `kind` is `module` or `plugin`; `name` must match its directory and generated registry entry. Each callback receives `(context, name, kind)`; `context.modules` and `context.plugins` contain the ordered registry names.
 
@@ -123,9 +123,11 @@ Bootstrap runs `register` before schema creation and migrations, `boot` after mi
 
 A registry/dispatcher for named, server-executed operations — the thing keybinds, interactions, and UI events all funnel through.
 
+The final-outcome APIs described below are planned and are not available in the current framework release. Today, `execute` returns `false` only when an action is missing; otherwise it returns `true` after dispatch begins, without exposing the later policy, hook, or handler outcome.
+
 - **`ActionService.register(actionId, handler, options)`** — registers a handler with the shape `function(player, data)`. Re-registering an `actionId` prints a warning and overwrites it. Registrations made before database initialization are queued and persisted during bootstrap.
-- **`ActionService.executeWithOutcome(player, actionId, data, callback)`** — added by framework PR #43. Calls `callback(ok, reason)` with the final outcome; `reason` is `ok`, `denied`, `veto`, or `error`. The callback may complete asynchronously while policy or hook work is pending.
-- **`ActionService.execute(player, actionId, data)`** — with PR #43, returns the final `ok, reason`, awaiting asynchronous policy and hook work when needed. It checks policies first, then before hooks, invokes the handler, and runs after hooks. A policy denial sends an error notification to a non-system player and does not call the handler. A before-hook veto returns `false, 'veto'`; a thrown handler error or explicit `false` handler result returns `false, 'error'`. After-hook errors/timeouts do not undo handler success. No attached policies means allowed. Before PR #43, `execute` returns only its old immediate dispatch boolean and does not report the final async outcome.
+- **`ActionService.executeWithOutcome(player, actionId, data, callback)`** — the planned async outcome API. Calls `callback(ok, reason)` with the final outcome; `reason` is `ok`, `denied`, `veto`, or `error`. The callback may complete asynchronously while policy or hook work is pending.
+- **`ActionService.execute(player, actionId, data)`** — under the planned async action contract, returns the final `ok, reason`, awaiting asynchronous policy and hook work when needed. It checks policies first, then before hooks, invokes the handler, and runs after hooks. A policy denial sends an error notification to a non-system player and does not call the handler. A before-hook veto returns `false, 'veto'`; a thrown handler error or explicit `false` handler result returns `false, 'error'`. After-hook errors/timeouts do not undo handler success. No attached policies means allowed.
 - **`ActionService.get(actionId)`** — returns the registered `{id, handler, options}` entry or `nil`.
 - **`ActionService.getAll()`** — returns the full registry table.
 - **`ActionService.exists(actionId)`** — boolean.
@@ -156,7 +158,7 @@ A registry of spatial (coordinate + range) world interactions, used for things l
 - **`InteractionService.getNearby(x, y, z, range)`** — returns enabled interactions within `range` (or the interaction's own configured range) of a point.
 - **`InteractionService.update(interactionId, data)`** — merges fields into an existing interaction and re-broadcasts it.
 - **`InteractionService.setEnabled(interactionId, enabled)`** — toggles an interaction and re-broadcasts it.
-- **`InteractionService.use(player, interactionId)`** — server-side handler for a player using an interaction. It checks that the interaction exists and is enabled, then verifies the player's server-side position is within `range + 1.0`. It checks an interaction policy only when the live interaction came from a persisted `interactions` row (`registerFromDb`); dynamic interactions have no persisted policy ID. With PR #43, a configured action must succeed before `interaction:use` runs; an interaction without an action still runs the hook after policy checks pass. On framework main, the hook runs after action dispatch even when that action reports a denial or handler error.
+- **`InteractionService.use(player, interactionId)`** — server-side handler for a player using an interaction. It checks that the interaction exists and is enabled, then verifies the player's server-side position is within `range + 1.0`. It checks an interaction policy only when the live interaction came from a persisted `interactions` row (`registerFromDb`); dynamic interactions have no persisted policy ID. The current runtime runs `interaction:use` after action dispatch regardless of the action result. Under the planned async action contract, a configured action must succeed before the hook runs; an interaction without an action still runs the hook after policy checks pass.
 
 Clients trigger use via the `core:client:interaction-use` net event; a fresh client requests the full registry via `core:client:interaction-requestAll`, answered with `core:server:interaction-syncAll`.
 
