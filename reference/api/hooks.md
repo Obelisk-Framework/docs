@@ -6,7 +6,7 @@ Hooks are named callbacks registered in order. `runHook` passes its arguments to
 
 ## Failure behavior
 
-Each hook is invoked inside `pcall`. A thrown error is logged and the chain continues; it contributes no non-nil result. Errors in the final callback are outside that per-hook protection and propagate to its caller.
+Hook callbacks run sequentially. A thrown synchronous callback error or async starter error is logged and settles that hook's result as `false`; async callbacks that do not complete within 5,000 ms also settle as `false`. The chain continues after errors and timeouts, and ignores duplicate completions. Errors in the final callback are outside per-hook handling and propagate to its caller.
 
 ## Method declarations
 

@@ -10,11 +10,9 @@ A plugin is loaded by the framework resource's root `fxmanifest.lua`.
 
 - Do not add a nested `fxmanifest.lua` or a separate `ensure` line for a plugin.
 - Do not add cross-resource `exports.<plugin>` calls between bundled plugins. They share the server Lua environment; call a service global directly.
-- Core files are listed in explicit dependency order; module and plugin files under `shared/`, `server/`, and `client/` are loaded by recursive globs. Scripts outside those package directories or a new core tier need a manifest change.
-- The root manifest loads core services first, then recursively loads module and plugin server Lua before server bootstrap. Module and plugin client Lua also load recursively before client bootstrap. Do not rely on a lifecycle manager calling service `initialize()`; the framework does not discover and invoke those methods.
+- The root manifest lists core files in dependency order, then recursively loads module/plugin Lua under `shared/`, `server/`, and `client/`; package server and client scripts load before their bootstraps. Keep package code in those directories; a new core script location needs a manifest entry.
+- Do not rely on a lifecycle manager calling service `initialize()`; the framework does not discover and invoke those methods.
 - A generated registry entry tells bootstrap which plugin directories to visit; each plugin's `server/migrations.json` lists its migrations. Its Lua scripts are loaded by the manifest. These are separate mechanisms.
-
-The root manifest recursively loads Lua under module and plugin `shared/`, `server/`, and `client/` directories. Put package code under those directories and respect the explicit core service order; no extra plugin manifest tier is needed for nested Lua files.
 
 ## Suggested layout
 

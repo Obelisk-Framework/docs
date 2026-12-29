@@ -6,7 +6,7 @@ The server registry is authoritative. A registered server action may be invoked 
 
 ## Failure behavior
 
-Server `execute` waits for asynchronous hooks and returns the final `(ok, reason)` result: `false` for a missing action, policy denial, hook veto, or handler error; `true, 'ok'` after a successful handler and after-hook. `executeWithOutcome` returns `false` when the action is missing or denied immediately; otherwise it returns `true` and reports the final outcome through its callback. Client `execute` returns `false` for an unknown action or handler error, and logs handler errors.
+Server `execute` waits for asynchronous hooks and returns the final `(ok, reason)` result: `false, 'error'` for a missing action or handler error, `false, 'denied'` for a policy denial, `false, 'veto'` for a before-hook veto, or `true, 'ok'` after a successful handler and after-hook. Errors or timeouts in after hooks do not undo handler success. Client `execute` returns `false` for an unknown action or handler error, and logs handler errors.
 
 ## Method declarations
 
@@ -19,7 +19,6 @@ The following declarations are extracted from the current service files. Types a
 | Method | Signature | Source note |
 | --- | --- | --- |
 | `ActionService.execute` | <code>ActionService.execute(player, actionId, data)</code> | Execute an action and return its final outcome, waiting for asynchronous hooks. |
-| `ActionService.executeWithOutcome` | <code>ActionService.executeWithOutcome(player: Player, actionId: string, data: table&#124;nil, callback: function&#124;nil)</code> | Execute an action and report its final outcome through callback. The callback may run asynchronously when hook implementations do. |
 | `ActionService.exists` | <code>ActionService.exists(actionId: string) → boolean</code> | Check if action exists |
 | `ActionService.flushPendingRegistrations` | <code>ActionService.flushPendingRegistrations()</code> | Persists every queued registration into the `actions` table. |
 | `ActionService.get` | <code>ActionService.get(actionId: string) → table&#124;nil</code> | Get action by ID |
