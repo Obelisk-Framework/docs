@@ -19,7 +19,7 @@ Use a tested framework and connector revision together. Before the maintenance w
 3. Regenerate module/plugin registries after adding or removing any module or plugin directory.
 4. Keep the prior code revision and a verified database backup available.
 
-The registries are generated from the local framework tree. Do this on the host before boot because the framework mount is read-only inside FXServer.
+The registries and NUI assets are generated from the local framework tree. Do this on the host because the framework mount is read-only inside FXServer. This preflight checks the currently installed revision; repeat the NUI build after pulling the new framework revision below.
 
 ~~~bash
 FRAMEWORK_DIR=core
@@ -29,11 +29,11 @@ npm ci --prefix "$FRAMEWORK_DIR/web"
 npm run build --prefix "$FRAMEWORK_DIR/web"
 ~~~
 
-Set `FRAMEWORK_DIR=framework` when that is the checkout path in your infrastructure directory.
+The published Compose file mounts `./core` as the `core` resource, so keep `FRAMEWORK_DIR=core`. If you rename the checkout to `framework`, update the Compose volume path to mount `./framework` at `/fxserver/server/resources/core` too.
 
 ## Safe upgrade with Docker Compose
 
-From the infrastructure repository root, choose the active database profile and framework checkout directory. The published infrastructure setup uses `core`; the Compose configuration included with this source tree uses `framework`.
+From the infrastructure repository root, choose the active database profile and framework checkout directory. The published Compose file mounts `./core` as the `core` FXServer resource.
 
 ~~~bash
 FRAMEWORK_DIR=core
@@ -63,6 +63,8 @@ git -C oblsk_connector pull --ff-only
 npm ci --prefix "$FRAMEWORK_DIR"
 npm ci --prefix oblsk_connector
 npm --prefix "$FRAMEWORK_DIR" run cli -- registry:generate
+npm ci --prefix "$FRAMEWORK_DIR/web"
+npm run build --prefix "$FRAMEWORK_DIR/web"
 ~~~
 
 Review any changed migrations, then update the FXServer artifact if needed and start the matching profile:
