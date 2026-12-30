@@ -33,5 +33,3 @@ features:
     link: /cookbook/
     linkText: Browse recipes
 ---
-
-> **Development snapshot:** Parts of this handbook describe a framework worktree that is ahead of the framework repository's current public `main`. Check the [source snapshot and validation notes](/reference/) before relying on newer API examples.

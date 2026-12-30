@@ -2,8 +2,6 @@
 
 The reference pages document public framework APIs and their source-level contracts.
 
-> **Development snapshot:** These API pages describe the current sibling `framework/` source and may not match published commit `649c97695042cd10b23384acf7884bd045c4c697`. Current source includes a client `ActionService`, a server `MigrationService`, and revised method contracts across several existing services.
-
 ## Core services
 
 ### Shared utility namespaces
@@ -59,7 +57,7 @@ The reference pages document public framework APIs and their source-level contra
 
 ## Maintaining this reference
 
-The current API snapshot is generated from the sibling `framework/` source and differs from published commit `649c97695042cd10b23384acf7884bd045c4c697`; known additions include the client `ActionService` and server `MigrationService`, alongside changes to several existing services. From `docs-repo/`, check that generated method tables match the sibling source with:
+API method tables are generated from a framework checkout. From `docs-repo/`, check that generated method tables match that source with:
 
 ```sh
 node scripts/generate-api.mjs --check --framework ../framework

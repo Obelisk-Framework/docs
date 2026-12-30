@@ -1,8 +1,8 @@
 # Services
 
-Services are Lua tables exposed as globals. Core files are listed explicitly in `fxmanifest.lua` in dependency order; module and plugin files load after the core bootstrap. A loaded file runs its top-level code, and modules/plugins can also register ordered callbacks with `LifecycleService`; it does not discover or call service `initialize`/`shutdown` methods. Services that need player cleanup register their own `playerDropped` handler.
+Services are Lua tables exposed as globals. Core files are listed explicitly in `fxmanifest.lua` in dependency order; the root manifest loads them before module and plugin server scripts, then runs server bootstrap after those package scripts have loaded. Each loaded file runs its top-level code, and modules/plugins can also register ordered callbacks with `LifecycleService`, which runs explicit callbacks in startup order and reverse order on shutdown. It does not discover or call arbitrary service `initialize()` or `shutdown()` methods. Services that need player cleanup register their own `playerDropped` handler.
 
-This shared-resource layout lets code call core services directly. It also makes load order part of the interface, so a new core dependency or module/plugin script tier must be reflected in the manifest and its load-order checks.
+This shared-resource layout lets code call core services directly. It also makes load order part of the interface, so a new core dependency or script location outside the module/plugin globs must be reflected in the manifest and its load-order checks.
 
 ## Event naming
 
@@ -63,14 +63,14 @@ Players are added on `playerJoining` and removed on `playerDropped`. On a `core`
 A small in-process hook system (`core/server/Services/Hooks.lua`). Core loads the file before any action, interaction, notification, or death hook is invoked; plugin/module scripts can register callbacks while their chunks load.
 
 - **`Hooks.registerHook(hookName, callback)`**: registers `callback` under `hookName`. Multiple callbacks can register under the same name; they run in registration order.
-- **`Hooks.runHook(hookName, finalCallback, ...)`**: runs every callback registered under `hookName`, passing `...` to each, then calls `finalCallback(results)` once they've all finished. `results` is an array of each callback's return value, in registration order.
+- **`Hooks.runHook(hookName, finalCallback, ...)`**: runs every callback registered under `hookName`, passing `...` to each, then calls `finalCallback(results)` once they've all finished. Non-`nil` results are collected in registration order.
 
 Each callback can be synchronous or asynchronous:
 
 - **Synchronous**: return a plain value directly. It's collected into `results` as-is.
 - **Asynchronous**: return a `function(cb)`. `runHook` calls it and waits for `cb(result)` before moving to the next callback (or calling `finalCallback` if it was the last one). This is how a hook can, for example, run its own database query before contributing a result.
 
-A callback that errors is caught via `pcall`; the error is printed and that callback's slot in `results` is left `nil`, but the chain continues to the next callback rather than aborting.
+Errors from a synchronous callback or an async starter are logged and settle that hook's result as `false`. Async starters have a 5,000 ms timeout; a timeout also settles as `false`. The chain continues after each result, ignores duplicate completions, and runs async starters in a Citizen thread so a yielding starter cannot block the timeout.
 
 ```lua
 Hooks.registerHook('interaction:use', function(player, interaction)
@@ -80,32 +80,69 @@ end)
 
 Hooks.registerHook('action:before:open_stash', function(player, data)
     return function(cb)
-        local allowed = PolicyService.check(player, 'action', 'open_stash')
-        if not allowed then cb(false); return end
-        cb(true) -- asynchronous result, via the callback
+        SetTimeout(100, function()
+            cb(true) -- asynchronous result, via the callback
+        end)
     end
 end)
 ```
 
 Hooks the built-in services already run, that a plugin/module can register against without modifying core:
 
-- **`action:before:<actionId>`** / **`action:after:<actionId>`**: `ActionService.execute` checks attached action policies first, then runs before hooks, the handler, and (if the handler returns without throwing) after hooks. A before-hook result of `false` vetoes the handler. Hook arguments are `(player, data)`.
-- **`interaction:use`**: `InteractionService.use` emits this after it dispatches the associated action. The callback receives `(player, interaction)`; the hook also runs when the dispatched action reports a denial or handler error.
+- **`action:before:<actionId>`** / **`action:after:<actionId>`**: `ActionService.execute` checks action policies first, then runs before hooks and the handler. A before-hook result of `false` vetoes the handler; hook errors and timeouts settle as `false` and also veto it. Hook arguments are `(player, data)`. After hooks run after a successful handler, and their errors or timeouts do not undo that success.
+- **`interaction:use`**: `InteractionService.use` checks policy for the live interaction ID, then runs a configured action. It emits this hook only if that action succeeds; an interaction without an action still emits the hook after policy checks pass. The callback receives `(player, interaction)`.
 - **`notification:sent`**: `NotificationService.notify` runs this for the target `Player` and notification payload.
 - **`death:handle`**: `DeathService:handlePlayerDeath(player)` runs this hook and skips its default heal if a callback returns a truthy result. The current code defines this method, but no core event handler calls it automatically; a caller must invoke it.
+
+## LifecycleService
+
+`LifecycleService` provides ordered server startup and shutdown callbacks for registered modules and plugins. Package server scripts load before server bootstrap, so they can register callbacks before bootstrap begins.
+
+Call `LifecycleService.register(kind, name, callbacks)` from a module/plugin server script. `kind` is `module` or `plugin`; `name` must match its directory and generated registry entry. Each callback receives `(context, name, kind)`; `context.modules` and `context.plugins` contain the ordered registry names.
+
+```lua
+LifecycleService.register('plugin', 'my_plugin', {
+    register = function(context, name, kind)
+        -- Before schema creation and migrations.
+    end,
+    boot = function(context)
+        -- After migrations and database readiness.
+    end,
+    start = function(context)
+        -- After scheduler and weather startup.
+    end,
+    stop = function(context)
+        -- During core shutdown.
+    end,
+})
+```
+
+Bootstrap runs `register` before schema creation and migrations, `boot` after migrations and database readiness, and `start` after the scheduler and weather services start. `stop` runs once in reverse lifecycle order when the core resource stops. Modules use registry order; plugins use dependency-first order from `plugin.json`. An error or explicit `false` from `register`, `boot`, or `start` fails framework readiness. Registration closes after the register phase completes. Components absent from the generated registries do not receive lifecycle callbacks.
 
 ## ActionService
 
 A registry/dispatcher for named, server-executed operations — the thing keybinds, interactions, and UI events all funnel through.
 
+`ActionService.execute` returns the final `ok, reason` after policy checks, before hooks, the handler, and after hooks finish. It waits for asynchronous hook work. A missing action or handler error returns `false, 'error'`; a policy denial returns `false, 'denied'`; a before-hook veto returns `false, 'veto'`; and a successful handler returns `true, 'ok'`. A handler that returns `false` is a failure. Errors or timeouts in after hooks do not undo handler success.
+
 - **`ActionService.register(actionId, handler, options)`** — registers a handler with the shape `function(player, data)`. Re-registering an `actionId` prints a warning and overwrites it. Registrations made before database initialization are queued and persisted during bootstrap.
-- **`ActionService.execute(player, actionId, data)`** — synchronously returns `ok, reason` (`reason` is `ok`, `denied`, `veto`, or `error`). It checks policies first, then before hooks, invokes the handler, and runs after hooks if the handler returns without throwing. A policy denial sends an error notification to a non-system player and does not call the handler. No attached policies means allowed; missing or failing attached policies deny.
+- **`ActionService.execute(player, actionId, data)`** — checks policies first, then before hooks, invokes the handler, and runs after hooks after handler success. A policy denial sends an error notification to a non-system player and does not call the handler. No attached policies means allowed. A missing validator logs a warning and is skipped; a validator denial or error denies.
 - **`ActionService.get(actionId)`** — returns the registered `{id, handler, options}` entry or `nil`.
 - **`ActionService.getAll()`** — returns the full registry table.
 - **`ActionService.exists(actionId)`** — boolean.
 - **`ActionService.unregister(actionId)`** — removes a registration.
 
 The registered `core:client:action-execute` event dispatches into `ActionService.execute`; the keybind and interaction services also call it after resolving the connected `Player`. Action data comes from the caller, so handlers still need to validate the meaning and ownership of any supplied IDs.
+
+```lua
+local ok, reason = ActionService.execute(player, 'open_stash', data)
+if not ok then
+    print(('open_stash failed: %s'):format(reason))
+    return
+end
+
+print('Stash opened')
+```
 
 ## InteractionService
 
@@ -117,7 +154,7 @@ A registry of spatial (coordinate + range) world interactions, used for things l
 - **`InteractionService.getNearby(x, y, z, range)`** — returns enabled interactions within `range` (or the interaction's own configured range) of a point.
 - **`InteractionService.update(interactionId, data)`** — merges fields into an existing interaction and re-broadcasts it.
 - **`InteractionService.setEnabled(interactionId, enabled)`** — toggles an interaction and re-broadcasts it.
-- **`InteractionService.use(player, interactionId)`** — server-side handler for a player using an interaction. It checks that the interaction exists and is enabled, then verifies the player's server-side position is within `range + 1.0`. It checks an interaction policy only when the live interaction came from a persisted `interactions` row (`registerFromDb`); dynamic interactions have no persisted policy ID. If an action is configured, it dispatches it through `ActionService.execute(player, ...)`, then runs the `interaction:use` hook.
+- **`InteractionService.use(player, interactionId)`** — server-side handler for a player using an interaction. It checks that the interaction exists and is enabled, then verifies the player's server-side position is within `range + 1.0`. It checks policy for every live interaction ID. If an action is configured, it dispatches through `ActionService.execute` and runs the `interaction:use` hook only after that action succeeds; an interaction without an action still runs the hook after policy checks pass.
 
 Clients trigger use via the `core:client:interaction-use` net event; a fresh client requests the full registry via `core:client:interaction-requestAll`, answered with `core:server:interaction-syncAll`.
 
@@ -129,7 +166,8 @@ Composable authorization middleware, backed by two database pivot tables — `ac
 - **`PolicyService.attach(resourceType, resourceId, policyId, config)`** — `resourceType` is `'action'` or `'interaction'` (an allowlist; any other value errors). Upserts a row into `action_policy`/`interaction_policy` with the JSON-encoded `config`.
 - **`PolicyService.detach(resourceType, resourceId, [policyId])`** — removes one attached policy, or all of them if `policyId` is omitted.
 - **`PolicyService.getPolicies(resourceType, resourceId)`** — returns `{ {policyId, config}, ... }` read back from the pivot table.
-- **`PolicyService.check(player, resourceType, resourceId)`** — synchronous. Returns `allowed, reason`; no attachments allow the operation. The first validator that denies, errors, or is unavailable denies the operation.
+- **`PolicyService.check(player, resourceType, resourceId, callback)`** — callback-based; calls `callback(allowed, reason)`. The current implementation completes synchronously, but callers should use the callback contract. No attached policies means allowed; the first validator that denies or errors denies the operation. An attached policy ID with no registered validator currently logs a warning and is skipped.
+- **`PolicyService.checkSync(player, resourceType, resourceId)`** — synchronous equivalent that returns `allowed, reason`.
 
 `ActionService.execute` and persisted-interaction dispatch call `PolicyService.check` before running action handlers. `PolicyService.attach` accepts only `'action'` and `'interaction'` resource types; dynamic interactions cannot have persisted interaction-policy rows.
 
