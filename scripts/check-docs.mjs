@@ -39,6 +39,7 @@ const requiredPages = [
   'reference/api/scheduler.md',
   'reference/api/secure-event.md',
   'reference/api/settings.md',
+  'reference/api/shared-utilities.md',
   'reference/api/spawn-manager.md',
   'reference/api/storage.md',
   'reference/api/unique-id.md',

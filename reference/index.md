@@ -6,6 +6,10 @@ The reference pages document public framework APIs and their source-level contra
 
 ## Core services
 
+### Shared utility namespaces
+
+- [Math, Table, String, and Time](./api/shared-utilities.md) — coordinate, numeric, table, string, and time helpers loaded on both client and server.
+
 ### Actions and authorization
 
 - [ActionService](./api/action.md) — register and execute server actions; client-local action handlers.
