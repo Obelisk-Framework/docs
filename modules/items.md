@@ -41,6 +41,10 @@ An item catalog (`base_items`) and per-instance inventory items (`items`), plus 
 - **`Item:getWeight()`**: flat `baseItem.weight` unless `step_key` is set, in which case it scales by `data[step_key] / baseItem.data[step_key]` (see [Depletion](#depletion)). Assumes `self.baseItem` is already assigned directly; `:load('baseItemRelation')` populates `self.relations.baseItemRelation`, not `self.baseItem`, so it does not satisfy this on its own.
 - **`Item.isStackableWith(a, b)`**: `true` only when both instances share `base_item_id`, `owner_type`, `owner_id`, and byte-identical `data` (compared via `json.encode`). A partially-depleted item never merges with a full one. Doesn't check `is_stackable`/`max_stack_amount` itself, both need the `BaseItem`, not just the two `Item` instances.
 
+## Ownership
+
+`items.owner_type` is an open string and `owner_id` points to the corresponding owner row, so there is no owner foreign key. Persisted models can implement the owner contract with `HasItems.apply(Model, ownerType)`, which gives `itemOwner()` an explicit, stable type and the model's primary key. `Item` uses the `item` owner type for nested items. `ItemService.add`, `remove`, and `has` accept these models; numeric player-source calls remain supported for active-character callers.
+
 ## Stacking
 
 Two `items` rows only merge (`amount` incremented) when `Item.isStackableWith` returns `true`. `base_items.max_stack_amount` caps a single row's `amount`; pushing past it (once an add-to-inventory operation exists, see [Known gaps](#known-gaps)) is meant to spill the overflow into a new row rather than fail outright.
