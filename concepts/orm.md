@@ -189,6 +189,27 @@ Inventory:where('container', 'stash'):orderBy('created_at', 'DESC'):limit(10):ge
 
 This is equivalent to `Inventory:newQuery():where(...)` (each proxy just opens a fresh query, with `.model` attached, and forwards to it). Because the query is opened off the model, `get()`/`getAsync()`/`first()`/`firstAsync()` decode JSON casts and return model instances, not raw rows — that's only true of a *bare* `QueryBuilder.new('inventories')` with no owning model.
 
+### Query result collections
+
+Model query results from `get()` or `all()`, and raw `QueryBuilder:get()` results, are table-backed collections. Model-bound queries contain model instances. A bare `QueryBuilder` contains raw rows. Async forms pass the same collection to their callback.
+
+Collections keep normal Lua list behavior. `#rows`, `rows[1]`, and `ipairs(rows)` work as before. The collection methods are listed below.
+
+- `each(callback)` calls the callback with `(item, index)` in row order and returns the same collection.
+- `map(callback)` and `filter(callback)` call the callback with `(item, index)` and return ordered collections. `map` omits `nil` results.
+- `pluck(field)` returns an ordered collection. It omits `nil` values and retains the non-`nil` `Database.NULL` value.
+- `keyBy(field)` returns a plain Lua table keyed by each row's field value. Duplicate keys keep the last row.
+- `groupBy(field)` returns a plain Lua table whose values are ordered collections.
+
+Use `pairs()` to iterate the dictionaries returned by `keyBy()` and `groupBy()`. Their iteration order is unspecified. `#` and `ipairs` have no meaningful results for dictionaries. Rows with a `nil` key are omitted. `Database.NULL` can be used as a key. These dictionaries have no collection methods. A key named `map` is ordinary data, and a missing key named `each` stays `nil`.
+
+```lua
+local vehicles = Vehicle:where('owner_id', characterId):get()
+local names = vehicles:filter(function(vehicle) return vehicle.active end):pluck('name')
+local byId = vehicles:keyBy('id')
+local byClass = vehicles:groupBy('class')
+```
+
 ## Schema & Migrations
 
 `Schema.create(tableName, callback)` takes a callback that receives a `Blueprint` for defining columns:
